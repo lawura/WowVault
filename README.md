@@ -67,8 +67,8 @@ Use `1` instead of `0` to turn syncing back on. With syncing off, your settings 
 No Visual Studio needed. Windows already includes the C# compiler that this uses.
 
 ```powershell
-git clone https://github.com/<you>/<repo>.git
-cd <repo>
+git clone https://github.com/lawura/WowVault.git
+cd WowVault
 powershell -ExecutionPolicy Bypass -File build.ps1            # -> WowVault.exe
 powershell -ExecutionPolicy Bypass -File build.ps1 -Release   # -> also dist\WowVault-<version>.zip + SHA256SUMS.txt
 ```
