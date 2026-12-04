@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WoW Vault</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div class="window">
+
+  <header class="titlebar" id="titlebar">
+    <div class="brand">
+      <svg class="logo" viewBox="0 0 32 32" aria-hidden="true">
+        <defs><linearGradient id="lg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2c4e7a"/><stop offset="1" stop-color="#122038"/></linearGradient></defs>
+        <rect x="1" y="1" width="30" height="30" rx="7" fill="url(#lg)" stroke="#e8b33c" stroke-width="2"/>
+        <text x="16" y="23" text-anchor="middle" font-family="Segoe UI" font-weight="700" font-size="19" fill="#f5c450">W</text>
+      </svg>
+      <span class="brand-name">WoW Vault</span>
+    </div>
+    <div class="window-buttons">
+      <button class="wbtn" id="btnMin" title="Minimize" aria-label="Minimize">
+        <svg viewBox="0 0 12 12"><path d="M2 6h8" /></svg>
+      </button>
+      <button class="wbtn close" id="btnClose" title="Close to tray" aria-label="Close to tray">
+        <svg viewBox="0 0 12 12"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7" /></svg>
+      </button>
+    </div>
+  </header>
+
+  <div class="body">
+    <nav class="sidebar">
+      <button class="nav-item active" data-page="backups">
+        <svg viewBox="0 0 24 24"><path d="M4 7h16M4 7l1.5 12h13L20 7M4 7l2-3h12l2 3M9.5 11.5h5"/></svg>
+        <span>Backups</span>
+      </button>
+      <button class="nav-item" data-page="settings">
+        <svg viewBox="0 0 24 24"><path d="M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4Z"/><path d="M19.4 13.5a7.6 7.6 0 0 0 0-3l2-1.6-2-3.4-2.4 1a7.5 7.5 0 0 0-2.6-1.5L14 2.5h-4l-.4 2.5A7.5 7.5 0 0 0 7 6.5l-2.4-1-2 3.4 2 1.6a7.6 7.6 0 0 0 0 3l-2 1.6 2 3.4 2.4-1a7.5 7.5 0 0 0 2.6 1.5l.4 2.5h4l.4-2.5a7.5 7.5 0 0 0 2.6-1.5l2.4 1 2-3.4-2-1.6Z"/></svg>
+        <span>Settings</span>
+      </button>
+      <button class="nav-item" data-page="about">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.01"/></svg>
+        <span>Help &amp; About</span>
+      </button>
+      <div class="sidebar-foot" id="versionText"></div>
+    </nav>
+
+    <main class="content">
+
+      <!-- ============ BACKUPS ============ -->
+      <section class="page active" id="page-backups">
+        <div class="hero">
+          <div class="status-ring" id="statusRing">
+            <svg viewBox="0 0 24 24" class="ico-ok"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
+            <svg viewBox="0 0 24 24" class="ico-warn"><path d="M12 7v6M12 16.5v.01"/></svg>
+          </div>
+          <div class="hero-text">
+            <h1 id="heroTitle">Loading…</h1>
+            <div class="hero-sub" id="heroSub"></div>
+          </div>
+        </div>
+
+        <div class="backup-bar">
+          <input type="text" id="backupName" maxlength="60" placeholder="Backup name (optional), e.g. before patch" spellcheck="false">
+          <button class="btn primary big" id="btnBackup">Back up now</button>
+        </div>
+        <div class="backup-what" id="backupWhat"></div>
+
+        <div class="progress" id="progress" hidden>
+          <div class="progress-head"><span id="progressStage"></span><span id="progressPct"></span></div>
+          <div class="progress-track"><div class="progress-fill" id="progressFill"></div></div>
+        </div>
+
+        <div class="list-head">
+          <div class="list-title">
+            <h2>Backups</h2>
+            <span class="muted" id="listSummary"></span>
+          </div>
+          <div class="list-tools">
+            <span class="free-chip" id="freeChip"></span>
+            <button class="btn ghost small" id="btnOpenFolder">Open folder</button>
+          </div>
+        </div>
+
+        <div class="filters" id="filters"></div>
+
+        <div class="select-bar" id="selectBar">
+          <label class="check"><input type="checkbox" id="selectAll"><span class="box"></span><span>Select all</span></label>
+          <button class="btn danger small" id="btnDeleteSel" hidden>Delete selected</button>
+        </div>
+
+        <div class="backup-list" id="backupList"></div>
+      </section>
+
+      <!-- ============ SETTINGS ============ -->
+      <section class="page" id="page-settings">
+        <h1 class="page-title">Settings</h1>
+
+        <h3 class="section">General</h3>
+        <div class="row">
+          <div class="row-text"><div class="row-label">Run on startup</div><div class="row-hint">Start WoW Vault in the tray when Windows starts.</div></div>
+          <label class="switch"><input type="checkbox" id="optStartup"><span></span></label>
+        </div>
+        <div class="row">
+          <div class="row-text"><div class="row-label">Automatic backups</div><div class="row-hint" id="autoHint"></div></div>
+          <label class="switch"><input type="checkbox" id="optAuto"><span></span></label>
+        </div>
+        <div class="row sub" id="periodRow">
+          <div class="row-text"><div class="field-label">Back up every</div></div>
+          <div class="select-wrap">
+            <select id="optPeriod">
+              <option value="Daily">Day</option>
+              <option value="Weekly">Week</option>
+              <option value="Monthly">Month</option>
+            </select>
+          </div>
+        </div>
+
+        <h3 class="section">Folders</h3>
+        <div class="field-label">World of Warcraft install folder</div>
+        <div class="path-row">
+          <div class="path" id="installPath"></div>
+          <button class="btn secondary" data-browse="install">Browse…</button>
+        </div>
+        <div class="field-label">Backup folder</div>
+        <div class="path-row">
+          <div class="path" id="backupPath"></div>
+          <button class="btn secondary" data-browse="backup">Browse…</button>
+        </div>
+
+        <h3 class="section">What to back up</h3>
+        <p class="hint-text"><b>WTF</b> holds your settings, keybindings, macros and addon settings. <b>Interface</b> holds the addons themselves and is much larger.</p>
+        <div class="card versions" id="versionGrid"></div>
+
+        <p class="note">When an automatic backup is due while the game is open, it waits until you close WoW, because the game saves your settings when it exits. “Back up now” works while the game is open.</p>
+      </section>
+
+      <!-- ============ ABOUT ============ -->
+      <section class="page" id="page-about">
+        <h1 class="page-title">Help &amp; About</h1>
+
+        <div class="card about-card">
+          <svg class="about-logo" viewBox="0 0 32 32" aria-hidden="true">
+            <rect x="1" y="1" width="30" height="30" rx="7" fill="url(#lg)" stroke="#e8b33c" stroke-width="2"/>
+            <text x="16" y="23" text-anchor="middle" font-family="Segoe UI" font-weight="700" font-size="19" fill="#f5c450">W</text>
+          </svg>
+          <div>
+            <div class="about-name">WoW Vault <span class="muted" id="aboutVersion"></span></div>
+            <div class="muted">Backs up and restores World of Warcraft settings and addons.</div>
+          </div>
+        </div>
+
+        <h3 class="section">How it works</h3>
+        <ul class="help">
+          <li>Each game version you pick in Settings gets its own zip, named after it: <code>WoW_retail_2026-12-04_20-31-05_WTF_name.zip</code>.</li>
+          <li><b>Restore</b> needs the game closed. Your current folders are backed up first as <i>before-restore</i>, so a restore can always be undone.</li>
+          <li>Closing this window keeps WoW Vault running in the tray. Exit from the tray icon’s right-click menu.</li>
+          <li>Old backups are never deleted automatically.</li>
+        </ul>
+
+        <h3 class="section">Settings reset after a restore?</h3>
+        <p class="hint-text">Keybindings, macros and Edit Mode layouts are also stored on Blizzard’s servers, and the game may load the server’s copy at login. To keep your local settings, type these in the game’s chat box once:</p>
+        <pre class="code" id="syncCmds">/console synchronizeBindings 0
+/console synchronizeMacros 0
+/console synchronizeSettings 0
+/console synchronizeConfig 0
+/console synchronizeChatFrames 0</pre>
+        <div class="about-actions">
+          <button class="btn secondary" id="btnCopySync">Copy commands</button>
+          <button class="btn ghost" id="btnLog">Open log</button>
+        </div>
+      </section>
+
+    </main>
+  </div>
+</div>
+
+<!-- dialog -->
+<div class="overlay" id="overlay" hidden>
+  <div class="dialog" role="dialog" aria-modal="true">
+    <h2 id="dlgTitle"></h2>
+    <div class="dlg-text" id="dlgText"></div>
+    <div class="dlg-buttons">
+      <button class="btn secondary" id="dlgCancel">Cancel</button>
+      <button class="btn primary" id="dlgOk">OK</button>
+    </div>
+  </div>
+</div>
+
+<div class="toasts" id="toasts"></div>
+
+<script src="app.js"></script>
+</body>
+</html>

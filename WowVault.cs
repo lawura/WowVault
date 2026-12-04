@@ -1,0 +1,956 @@
+﻿// WoW Vault - tray app that backs up and restores World of Warcraft WTF / Interface folders.
+// Build (PowerShell):
+//   & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /optimize+
+//     /win32icon:WowVault.ico /r:System.Core.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll
+//     /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /out:WowVault.exe WowVault.cs
+// Command line: --startup (delayed start, tray only), --exit (close the running copy),
+//               --write-icon <path> (write the app icon as .ico)
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.Drawing.Text;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+namespace WowVault
+{
+    static class Program
+    {
+        public const string AppName = "WoW Vault";
+        public const string Id = "WowVault";
+        public const string Version = "2.0.0";
+
+        [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+
+        // Embedded files (WebView2 DLLs, ui/*) are unpacked here once per version
+        public static string AppDir
+        {
+            get { return Path.Combine(Log.Dir, "app", Version); }
+        }
+
+        static void UnpackResources()
+        {
+            var asm = System.Reflection.Assembly.GetExecutingAssembly();
+            foreach (string name in asm.GetManifestResourceNames())
+            {
+                if (!name.StartsWith("lib/") && !name.StartsWith("ui/")) continue;
+                string dest = Path.Combine(AppDir, name.Replace('/', '\\'));
+                using (Stream src = asm.GetManifestResourceStream(name))
+                {
+                    var fi = new FileInfo(dest);
+                    if (fi.Exists && fi.Length == src.Length && !name.StartsWith("ui/")) continue; // DLLs may be in use
+                    Directory.CreateDirectory(Path.GetDirectoryName(dest));
+                    try { using (var f = File.Create(dest)) src.CopyTo(f); }
+                    catch (IOException) { } // locked by a running WebView: keep the existing copy
+                }
+            }
+            // drop folders of other versions
+            try
+            {
+                foreach (string d in Directory.GetDirectories(Path.Combine(Log.Dir, "app")))
+                    if (!Path.GetFileName(d).Equals(Version, StringComparison.OrdinalIgnoreCase))
+                        try { Directory.Delete(d, true); } catch { }
+            }
+            catch { }
+            AppDomain.CurrentDomain.AssemblyResolve += (s, e) =>
+            {
+                string file = Path.Combine(AppDir, "lib", new System.Reflection.AssemblyName(e.Name).Name + ".dll");
+                return File.Exists(file) ? System.Reflection.Assembly.LoadFrom(file) : null;
+            };
+        }
+
+        [STAThread]
+        static void Main(string[] args)
+        {
+            if (args.Length >= 2 && args[0] == "--write-icon") { AppIcon.WriteIco(args[1]); return; }
+            if (args.Length >= 1 && args[0] == "--exit") { Signal("Exit"); return; }
+
+            bool created;
+            Mutex mutex;
+            try { mutex = new Mutex(true, "Local\\" + Id, out created); }
+            catch (UnauthorizedAccessException) { return; }
+            if (!created) { Signal("Show"); return; }
+            try
+            {
+                try { SetProcessDPIAware(); } catch { }
+                Application.EnableVisualStyles();
+                Application.SetCompatibleTextRenderingDefault(false);
+                Log.Write("Started v" + Version + (args.Contains("--startup") ? " (startup)" : ""));
+                try { UnpackResources(); } catch (Exception ex) { Log.Write("Unpack failed: " + ex.Message); }
+                Application.Run(new TrayApp(args.Contains("--startup")));
+            }
+            finally { mutex.ReleaseMutex(); mutex.Dispose(); }
+        }
+
+        static void Signal(string name)
+        {
+            try
+            {
+                EventWaitHandle h;
+                if (EventWaitHandle.TryOpenExisting("Local\\" + Id + "." + name, out h)) { h.Set(); h.Dispose(); }
+            }
+            catch { }
+        }
+    }
+
+    static class Log
+    {
+        static readonly object Lock = new object();
+        public static string Dir
+        {
+            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), Program.Id); }
+        }
+        public static void Write(string msg)
+        {
+            try
+            {
+                lock (Lock)
+                {
+                    Directory.CreateDirectory(Dir);
+                    string p = Path.Combine(Dir, "log.txt");
+                    var fi = new FileInfo(p);
+                    if (fi.Exists && fi.Length > 512 * 1024) File.Delete(p);
+                    File.AppendAllText(p, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "  " + msg + Environment.NewLine);
+                }
+            }
+            catch { }
+        }
+    }
+
+    // ---------------------------------------------------------------- settings
+
+    enum Content { WTF, Interface, Both }
+    enum Period { Daily, Weekly, Monthly }
+
+    class Settings
+    {
+        const string Key = @"Software\WowVault";
+        const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+
+        public bool AutoBackup = true;
+        public Period Period = Period.Weekly;
+        public string InstallPath;    // e.g. D:\World of Warcraft (holds _retail_, _classic_, ...)
+        // what to back up per game version, e.g. retail -> WTF, classic_era -> Both; versions not listed are skipped
+        public Dictionary<string, Content> Versions = new Dictionary<string, Content>(StringComparer.OrdinalIgnoreCase);
+        public string BackupPath;
+
+        public Settings()
+        {
+            InstallPath = DefaultInstallPath();
+            BackupPath = DefaultBackupPath(InstallPath);
+            DefaultVersions(null);
+        }
+
+        // WTF of the given version, else Retail, else every version found
+        public void DefaultVersions(string prefer)
+        {
+            List<string> found = Vault.FindFlavors(InstallPath);
+            Versions.Clear();
+            if (prefer != null && found.Contains(prefer)) Versions[prefer] = Content.WTF;
+            else if (found.Contains("retail")) Versions["retail"] = Content.WTF;
+            else foreach (string f in found) Versions[f] = Content.WTF;
+        }
+
+        // "retail=WTF;classic_era=Both"
+        static Dictionary<string, Content> ParseVersions(string text)
+        {
+            var d = new Dictionary<string, Content>(StringComparer.OrdinalIgnoreCase);
+            foreach (string part in text.Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                string[] kv = part.Split('=');
+                Content c;
+                if (kv.Length == 2 && kv[0].Trim().Length > 0 && Enum.TryParse(kv[1].Trim(), out c)) d[kv[0].Trim()] = c;
+            }
+            return d;
+        }
+
+        // D:\World of Warcraft\_retail_ -> D:\World of Warcraft
+        public static string InstallFromVersionFolder(string path, out string flavor)
+        {
+            flavor = null;
+            path = path.TrimEnd('\\');
+            Match m = Regex.Match(Path.GetFileName(path) ?? "", "^_(.+)_$");
+            if (!m.Success) return path;
+            flavor = m.Groups[1].Value;
+            return Path.GetDirectoryName(path);
+        }
+
+        // "WoW Backups" at the root of the game's drive, or in Documents when the game is on the system drive
+        static string DefaultBackupPath(string wowPath)
+        {
+            try
+            {
+                string root = Path.GetPathRoot(wowPath);
+                string sys = Path.GetPathRoot(Environment.GetFolderPath(Environment.SpecialFolder.Windows));
+                if (!string.IsNullOrEmpty(root) && Directory.Exists(root) &&
+                    !root.Equals(sys, StringComparison.OrdinalIgnoreCase))
+                    return Path.Combine(root, "WoW Backups");
+            }
+            catch { }
+            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "WoW Backups");
+        }
+        public DateTime LastAuto = DateTime.MinValue;
+
+        static string DefaultInstallPath()
+        {
+            try
+            {
+                using (var k = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\WOW6432Node\Blizzard Entertainment\World of Warcraft"))
+                {
+                    string p = k == null ? null : k.GetValue("InstallPath") as string;
+                    if (!string.IsNullOrEmpty(p) && Directory.Exists(p))
+                    {
+                        string flavor;
+                        return InstallFromVersionFolder(p, out flavor);
+                    }
+                }
+            }
+            catch { }
+            foreach (string drive in new[] { "C", "D", "E", "F" })
+            {
+                foreach (string dir in new[] { @":\World of Warcraft", @":\Program Files (x86)\World of Warcraft", @":\Games\World of Warcraft" })
+                    if (Directory.Exists(drive + dir)) return drive + dir;
+            }
+            return @"C:\Program Files (x86)\World of Warcraft";
+        }
+
+        public static Settings Load()
+        {
+            var s = new Settings();
+            try
+            {
+                using (var k = Registry.CurrentUser.OpenSubKey(Key))
+                {
+                    if (k == null) return s;
+                    s.AutoBackup = Convert.ToInt32(k.GetValue("AutoBackup", 1)) != 0;
+                    Enum.TryParse(Convert.ToString(k.GetValue("Period", "Weekly")), out s.Period);
+                    string install = k.GetValue("InstallPath") as string;
+                    string versions = k.GetValue("Versions") as string;
+                    // older settings: one Content for all, plus Flavors (v1.1) or WowPath (v1.0)
+                    Content legacy;
+                    if (!Enum.TryParse(Convert.ToString(k.GetValue("Content", "WTF")), out legacy)) legacy = Content.WTF;
+                    string flavors = k.GetValue("Flavors") as string;
+                    string oldWow = k.GetValue("WowPath") as string;
+                    if (install == null && oldWow != null)
+                    {
+                        string flavor;
+                        install = InstallFromVersionFolder(oldWow, out flavor);
+                        if (flavors == null && flavor != null) flavors = flavor;
+                    }
+                    if (install != null) s.InstallPath = install;
+                    if (versions != null) s.Versions = ParseVersions(versions);
+                    else if (flavors != null)
+                    {
+                        s.Versions.Clear();
+                        foreach (string f in flavors.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries))
+                            s.Versions[f.Trim()] = legacy;
+                    }
+                    else if (install != null) s.DefaultVersions(null);
+                    s.BackupPath = Convert.ToString(k.GetValue("BackupPath", s.BackupPath));
+                    long ticks;
+                    if (long.TryParse(Convert.ToString(k.GetValue("LastAuto", "")), out ticks)) s.LastAuto = new DateTime(ticks);
+                }
+            }
+            catch (Exception ex) { Log.Write("Settings load failed: " + ex.Message); }
+            return s;
+        }
+
+        public void Save()
+        {
+            try
+            {
+                using (var k = Registry.CurrentUser.CreateSubKey(Key))
+                {
+                    k.SetValue("AutoBackup", AutoBackup ? 1 : 0, RegistryValueKind.DWord);
+                    k.SetValue("Period", Period.ToString());
+                    k.SetValue("InstallPath", InstallPath);
+                    k.SetValue("Versions", string.Join(";", Versions.Select(v => v.Key + "=" + v.Value)));
+                    k.DeleteValue("WowPath", false);
+                    k.DeleteValue("Flavors", false);
+                    k.DeleteValue("Content", false);
+                    k.SetValue("BackupPath", BackupPath);
+                    k.SetValue("LastAuto", LastAuto == DateTime.MinValue ? "" : LastAuto.Ticks.ToString());
+                }
+            }
+            catch (Exception ex) { Log.Write("Settings save failed: " + ex.Message); }
+        }
+
+        public static bool RunOnStartup
+        {
+            get
+            {
+                try { using (var k = Registry.CurrentUser.OpenSubKey(RunKey)) return k != null && k.GetValue(Program.Id) != null; }
+                catch { return false; }
+            }
+            set
+            {
+                using (var k = Registry.CurrentUser.CreateSubKey(RunKey))
+                {
+                    if (value) k.SetValue(Program.Id, "\"" + Application.ExecutablePath + "\" --startup");
+                    else k.DeleteValue(Program.Id, false);
+                }
+            }
+        }
+
+        public DateTime NextAutoDue()
+        {
+            if (LastAuto == DateTime.MinValue) return DateTime.MinValue;
+            switch (Period)
+            {
+                case Period.Daily: return LastAuto.AddDays(1);
+                case Period.Monthly: return LastAuto.AddMonths(1);
+                default: return LastAuto.AddDays(7);
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- backup engine
+
+    class BackupInfo
+    {
+        public string Path;
+        public string Flavor;
+        public DateTime Date;
+        public Content Content;
+        public string Name;
+        public long Size;
+    }
+
+    delegate void ProgressFn(long done, long total);
+
+    static class Vault
+    {
+        static readonly Regex NameRx = new Regex(
+            @"^WoW_(?:(.+?)_)?(\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2})_(WTF\+Interface|WTF|Interface)(?:_(.+))?\.zip$",
+            RegexOptions.IgnoreCase);
+
+        // Version folders in the install folder: _retail_, _classic_, _classic_era_, _beta_, _xptr_, ...
+        public static List<string> FindFlavors(string installPath)
+        {
+            var found = new List<string>();
+            try
+            {
+                if (!Directory.Exists(installPath)) return found;
+                foreach (string d in Directory.GetDirectories(installPath))
+                {
+                    Match m = Regex.Match(System.IO.Path.GetFileName(d), "^_(.+)_$");
+                    if (m.Success) found.Add(m.Groups[1].Value);
+                }
+            }
+            catch { }
+            return found.OrderBy(f => f == "retail" ? 0 : 1).ThenBy(f => f).ToList();
+        }
+
+        public static string FlavorDir(string installPath, string flavor)
+        {
+            return System.IO.Path.Combine(installPath, "_" + flavor + "_");
+        }
+
+        public static string FlavorName(string flavor)
+        {
+            switch (flavor.ToLowerInvariant())
+            {
+                case "retail": return "Retail";
+                case "ptr": return "PTR";
+                case "xptr": return "PTR 2";
+                case "beta": return "Beta";
+                case "classic": return "Classic";
+                case "classic_era": return "Classic Era";
+                case "classic_ptr": return "Classic PTR";
+                case "classic_beta": return "Classic Beta";
+                case "classic_era_ptr": return "Classic Era PTR";
+            }
+            var sb = new StringBuilder();
+            foreach (string w in flavor.Split('_'))
+                if (w.Length > 0) sb.Append(sb.Length > 0 ? " " : "").Append(char.ToUpperInvariant(w[0])).Append(w.Substring(1));
+            return sb.ToString();
+        }
+
+        static readonly string[] GameProcesses = { "Wow", "WowB", "WowT", "Wow-64", "WowClassic", "WowClassicB", "WowClassicT" };
+
+        public static string Tag(Content c) { return c == Content.Both ? "WTF+Interface" : c.ToString(); }
+
+        public static string Describe(Content c) { return c == Content.Both ? "WTF + Interface" : c.ToString(); }
+
+        public static string[] Folders(Content c)
+        {
+            if (c == Content.WTF) return new[] { "WTF" };
+            if (c == Content.Interface) return new[] { "Interface" };
+            return new[] { "WTF", "Interface" };
+        }
+
+        public static string CleanName(string s)
+        {
+            if (s == null) return "";
+            var sb = new StringBuilder();
+            foreach (char ch in s.Trim())
+                sb.Append(Array.IndexOf(Path.GetInvalidFileNameChars(), ch) >= 0 ? '-' : ch);
+            string r = sb.ToString().Trim().TrimEnd('.');
+            return r.Length > 60 ? r.Substring(0, 60).Trim() : r;
+        }
+
+        public static bool WowRunning()
+        {
+            foreach (string n in GameProcesses)
+            {
+                Process[] ps = Process.GetProcessesByName(n);
+                bool any = ps.Length > 0;
+                foreach (var p in ps) p.Dispose();
+                if (any) return true;
+            }
+            return false;
+        }
+
+        public static List<BackupInfo> List(string dir)
+        {
+            var list = new List<BackupInfo>();
+            if (!Directory.Exists(dir)) return list;
+            foreach (string f in Directory.GetFiles(dir, "WoW_*.zip"))
+            {
+                Match m = NameRx.Match(System.IO.Path.GetFileName(f));
+                if (!m.Success) continue;
+                DateTime d;
+                if (!DateTime.TryParseExact(m.Groups[2].Value, "yyyy-MM-dd_HH-mm-ss", null,
+                        System.Globalization.DateTimeStyles.None, out d)) continue;
+                string tag = m.Groups[3].Value.ToUpperInvariant();
+                var b = new BackupInfo
+                {
+                    Path = f,
+                    Flavor = m.Groups[1].Success ? m.Groups[1].Value : "retail", // v1.0 names had no version
+                    Date = d,
+                    Content = tag == "WTF" ? Content.WTF : tag == "INTERFACE" ? Content.Interface : Content.Both,
+                    Name = m.Groups[4].Success ? m.Groups[4].Value : "",
+                };
+                try { b.Size = new FileInfo(f).Length; } catch { }
+                list.Add(b);
+            }
+            return list.OrderByDescending(b => b.Date).ToList();
+        }
+
+        // Zips the chosen folders. Files the game holds open are read with sharing, locked ones are skipped.
+        // Returns the backup path, or null when allowEmpty and there was nothing to back up.
+        public static string Create(string wowPath, string flavor, string backupDir, Content c, string name, ProgressFn progress,
+                                    bool allowEmpty, out int skipped)
+        {
+            skipped = 0;
+            var files = new List<KeyValuePair<string, string>>(); // entry name, source path
+            long total = 0;
+            foreach (string folder in Folders(c))
+            {
+                string root = System.IO.Path.Combine(wowPath, folder);
+                if (!Directory.Exists(root)) continue;
+                foreach (string file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
+                {
+                    files.Add(new KeyValuePair<string, string>(
+                        folder + "/" + file.Substring(root.Length + 1).Replace('\\', '/'), file));
+                    try { total += new FileInfo(file).Length; } catch { }
+                }
+            }
+            if (files.Count == 0)
+            {
+                if (allowEmpty) return null;
+                throw new Exception("Nothing to back up: there is no " + Describe(c) + " folder in " + wowPath);
+            }
+
+            Directory.CreateDirectory(backupDir);
+            EnsureSpace(backupDir, total + Reserve, "back up " + Describe(c) + " (" + Size(total) + " before compression)");
+            name = CleanName(name);
+            string fileName = "WoW_" + flavor + "_" + DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss") + "_" + Tag(c)
+                              + (name.Length > 0 ? "_" + name : "") + ".zip";
+            string final = System.IO.Path.Combine(backupDir, fileName);
+            string tmp = final + ".partial";
+            long done = 0;
+            var tick = Stopwatch.StartNew();
+            try
+            {
+                using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write))
+                using (var zip = new ZipArchive(fs, ZipArchiveMode.Create))
+                {
+                    var buf = new byte[1 << 16];
+                    foreach (var kv in files)
+                    {
+                        FileStream src;
+                        try { src = new FileStream(kv.Value, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete); }
+                        catch (IOException) { skipped++; continue; }
+                        catch (UnauthorizedAccessException) { skipped++; continue; }
+                        using (src)
+                        {
+                            ZipArchiveEntry e = zip.CreateEntry(kv.Key, CompressionLevel.Fastest);
+                            try { e.LastWriteTime = File.GetLastWriteTime(kv.Value); } catch { }
+                            using (Stream dst = e.Open())
+                            {
+                                int n;
+                                while ((n = src.Read(buf, 0, buf.Length)) > 0) { dst.Write(buf, 0, n); done += n; }
+                            }
+                        }
+                        if (progress != null && tick.ElapsedMilliseconds > 150) { tick.Restart(); progress(done, total); }
+                    }
+                }
+                File.Move(tmp, final);
+            }
+            catch
+            {
+                try { File.Delete(tmp); } catch { }
+                throw;
+            }
+            return final;
+        }
+
+        // Replaces each top-level folder found in the zip (WTF / Interface). The current folder is moved aside
+        // first and put back if extraction fails.
+        public static void Restore(string zipPath, string wowPath, ProgressFn progress)
+        {
+            string wowFull = System.IO.Path.GetFullPath(wowPath).TrimEnd('\\') + "\\";
+            using (ZipArchive zip = ZipFile.OpenRead(zipPath))
+            {
+                var tops = zip.Entries
+                    .Select(e => e.FullName.Split('/')[0])
+                    .Where(t => t.Equals("WTF", StringComparison.OrdinalIgnoreCase) || t.Equals("Interface", StringComparison.OrdinalIgnoreCase))
+                    .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                if (tops.Count == 0) throw new Exception("This backup has no WTF or Interface folder in it.");
+
+                long total = zip.Entries.Sum(e => e.Length), done = 0;
+                // the old folder stays on disk until the new one is fully extracted
+                EnsureSpace(wowPath, total + Reserve, "restore this backup (" + Size(total) + " unpacked)");
+                var tick = Stopwatch.StartNew();
+                foreach (string top in tops)
+                {
+                    string target = System.IO.Path.Combine(wowPath, top);
+                    string old = target + ".wowvault-old";
+                    if (Directory.Exists(old)) DeleteDir(old);
+                    bool moved = false;
+                    if (Directory.Exists(target))
+                    {
+                        try { Directory.Move(target, old); }
+                        catch (IOException ex)
+                        {
+                            throw new IOException("Couldn't move the current " + top + " folder aside (" + ex.Message +
+                                                  ")\nIs a file in it open in another program or an Explorer window?");
+                        }
+                        moved = true;
+                    }
+                    try
+                    {
+                        Directory.CreateDirectory(target);
+                        foreach (ZipArchiveEntry e in zip.Entries)
+                        {
+                            if (!e.FullName.StartsWith(top + "/", StringComparison.OrdinalIgnoreCase)) continue;
+                            string dest = System.IO.Path.GetFullPath(System.IO.Path.Combine(wowPath, e.FullName.Replace('/', '\\')));
+                            if (!dest.StartsWith(wowFull, StringComparison.OrdinalIgnoreCase)) continue;
+                            if (e.FullName.EndsWith("/")) { Directory.CreateDirectory(dest); continue; }
+                            Directory.CreateDirectory(System.IO.Path.GetDirectoryName(dest));
+                            e.ExtractToFile(dest, true);
+                            done += e.Length;
+                            if (progress != null && tick.ElapsedMilliseconds > 150) { tick.Restart(); progress(done, total); }
+                        }
+                    }
+                    catch
+                    {
+                        try
+                        {
+                            if (Directory.Exists(target)) DeleteDir(target);
+                            if (moved) Directory.Move(old, target);
+                        }
+                        catch (Exception ex2) { Log.Write("Rollback failed: " + ex2.Message); }
+                        throw;
+                    }
+                    if (moved)
+                    {
+                        try { DeleteDir(old); }
+                        catch (Exception ex) { Log.Write("Couldn't delete " + old + ": " + ex.Message); }
+                    }
+                }
+            }
+        }
+
+        const long Reserve = 1L << 30; // keep at least 1 GB free
+
+        // Free bytes on the drive holding path, or -1 if unknown (network paths etc.)
+        public static long FreeSpace(string path)
+        {
+            try
+            {
+                string root = System.IO.Path.GetPathRoot(System.IO.Path.GetFullPath(path));
+                if (string.IsNullOrEmpty(root) || root.StartsWith(@"\\")) return -1;
+                return new DriveInfo(root).AvailableFreeSpace;
+            }
+            catch { return -1; }
+        }
+
+        static void EnsureSpace(string path, long needed, string what)
+        {
+            long free = FreeSpace(path);
+            if (free >= 0 && free < needed)
+                throw new IOException("Not enough disk space to " + what + ".\n" +
+                                      "Free on " + System.IO.Path.GetPathRoot(System.IO.Path.GetFullPath(path)) + ": " + Size(free) +
+                                      ", needed: about " + Size(needed) + " (including 1 GB kept free).\n" +
+                                      "Delete some old backups or pick another backup folder in Settings.");
+        }
+
+        static void DeleteDir(string dir)
+        {
+            foreach (string f in Directory.GetFiles(dir, "*", SearchOption.AllDirectories))
+                File.SetAttributes(f, FileAttributes.Normal);
+            Directory.Delete(dir, true);
+        }
+
+        public static string Size(long bytes)
+        {
+            if (bytes >= 1L << 30) return (bytes / (double)(1L << 30)).ToString("0.00") + " GB";
+            if (bytes >= 1L << 20) return (bytes / (double)(1L << 20)).ToString("0.0") + " MB";
+            return Math.Max(1, bytes / 1024) + " KB";
+        }
+    }
+
+    // ---------------------------------------------------------------- tray app
+
+    class TrayApp : ApplicationContext
+    {
+        public readonly Settings Settings = Settings.Load();
+        readonly Control ui = new Control();
+        NotifyIcon tray;
+        WebWindow form;
+        System.Windows.Forms.Timer autoTimer;
+        EventWaitHandle showEvent, exitEvent;
+        public bool Busy { get; private set; }
+        public string CurrentStage { get; private set; }   // of the running operation, for a window opened mid-way
+        public int CurrentPct { get; private set; }
+
+        public TrayApp(bool startup)
+        {
+            ui.CreateControl();
+            IntPtr force = ui.Handle; // BeginInvoke target from worker threads
+
+            showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, "Local\\" + Program.Id + ".Show");
+            exitEvent = new EventWaitHandle(false, EventResetMode.AutoReset, "Local\\" + Program.Id + ".Exit");
+            var t = new Thread(WaitForSignals) { IsBackground = true };
+            t.Start();
+
+            if (startup)
+            {
+                var delay = new System.Windows.Forms.Timer { Interval = 20000 };
+                delay.Tick += (s, e) => { delay.Stop(); delay.Dispose(); EnsureStarted(); };
+                delay.Start();
+            }
+            else
+            {
+                EnsureStarted();
+                ShowMain();
+            }
+        }
+
+        void WaitForSignals()
+        {
+            var handles = new WaitHandle[] { showEvent, exitEvent };
+            while (true)
+            {
+                int i = WaitHandle.WaitAny(handles);
+                if (i == 0) ui.BeginInvoke(new Action(ShowMain));
+                else { ui.BeginInvoke(new Action(() => ExitApp(false))); return; }
+            }
+        }
+
+        void EnsureStarted()
+        {
+            if (tray != null) return;
+            var menu = new ContextMenuStrip();
+            var open = menu.Items.Add("Open " + Program.AppName, null, (s, e) => ShowMain());
+            open.Font = new Font(open.Font, FontStyle.Bold);
+            menu.Items.Add("Back up now", null, (s, e) => BackupNow("", form == null || !form.Visible));
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add("Exit", null, (s, e) => ExitApp(true));
+
+            int sz = SystemInformation.SmallIconSize.Width;
+            tray = new NotifyIcon
+            {
+                Icon = AppIcon.MakeIcon(sz),
+                Text = Program.AppName,
+                ContextMenuStrip = menu,
+                Visible = true,
+            };
+            tray.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) ShowMain(); };
+
+            autoTimer = new System.Windows.Forms.Timer { Interval = 60000 };
+            autoTimer.Tick += (s, e) => CheckAutoBackup();
+            autoTimer.Start();
+            CheckAutoBackup();
+        }
+
+        public void ShowMain()
+        {
+            EnsureStarted();
+            if (form == null || form.IsDisposed)
+            {
+                // created on demand and disposed on close, so the browser engine only runs while the window is open
+                var w = new WebWindow(this);
+                w.FormClosed += (s, e) =>
+                {
+                    if (form == w) form = null;
+                    w.Dispose();
+                    TrimMemory();
+                };
+                form = w;
+            }
+            form.ShowFromTray();
+        }
+
+        [DllImport("kernel32.dll")] static extern bool SetProcessWorkingSetSize(IntPtr proc, IntPtr min, IntPtr max);
+
+        static void TrimMemory()
+        {
+            try
+            {
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                SetProcessWorkingSetSize(Process.GetCurrentProcess().Handle, (IntPtr)(-1), (IntPtr)(-1));
+            }
+            catch { }
+        }
+
+        void ExitApp(bool ask)
+        {
+            if (Busy && ask &&
+                MessageBox.Show("A backup or restore is still running. Exit anyway?\nThe unfinished operation will be lost.",
+                    Program.AppName, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
+                return;
+            Log.Write("Exit");
+            if (tray != null) { tray.Visible = false; tray.Dispose(); }
+            if (form != null) form.Close();
+            ExitThread();
+        }
+
+        public void Notify(string text, bool error)
+        {
+            if (tray != null)
+                tray.ShowBalloonTip(6000, Program.AppName, text, error ? ToolTipIcon.Error : ToolTipIcon.Info);
+        }
+
+        void CheckAutoBackup()
+        {
+            if (!Settings.AutoBackup || Busy) return;
+            if (DateTime.Now < Settings.NextAutoDue()) return;
+            if (Vault.WowRunning()) return; // the game saves its settings on exit, so wait for it to close
+            RunBackups("Automatic backup", "auto", () => { Settings.LastAuto = DateTime.Now; Settings.Save(); }, true);
+        }
+
+        public void BackupNow(string name, bool notify)
+        {
+            RunBackups("Backup", name, null, notify);
+        }
+
+        // One zip per selected game version
+        void RunBackups(string label, string name, Action onSuccess, bool notify)
+        {
+            string install = Settings.InstallPath, dir = Settings.BackupPath;
+            List<string> found = Vault.FindFlavors(install);
+            List<string> flavors = found.Where(f => Settings.Versions.ContainsKey(f)).ToList();
+            var contents = flavors.ToDictionary(f => f, f => Settings.Versions[f]);
+            if (flavors.Count == 0)
+            {
+                string msg = Settings.Versions.Count == 0
+                    ? "No game versions are selected. Pick them in Settings."
+                    : "None of the selected game versions were found in " + install + ".";
+                if (form != null && form.Visible) form.OperationFinished(label, null, new Exception(msg));
+                else Notify(label + " failed: " + msg, true);
+                Log.Write(label + " not started: " + msg);
+                return;
+            }
+            RunOperation(label, op =>
+            {
+                var made = new List<string>();
+                var notes = new List<string>();
+                for (int i = 0; i < flavors.Count; i++)
+                {
+                    string f = flavors[i];
+                    op.Stage = label + ": " + Vault.FlavorName(f) + (flavors.Count > 1 ? " (" + (i + 1) + "/" + flavors.Count + ")" : ""); op.Progress(0, 0);
+                    // only name the zip after folders that actually exist
+                    string gameDir = Vault.FlavorDir(install, f);
+                    Content wanted = contents[f];
+                    bool wtf = wanted != Content.Interface && Directory.Exists(Path.Combine(gameDir, "WTF"));
+                    bool iface = wanted != Content.WTF && Directory.Exists(Path.Combine(gameDir, "Interface"));
+                    if (!wtf && !iface) { notes.Add(Vault.FlavorName(f) + ": no " + Vault.Describe(wanted) + " folder, skipped"); continue; }
+                    Content c = wtf && iface ? Content.Both : wtf ? Content.WTF : Content.Interface;
+                    int skipped;
+                    string path = Vault.Create(gameDir, f, dir, c, name, op.Progress, true, out skipped);
+                    if (path == null) { notes.Add(Vault.FlavorName(f) + ": nothing to back up"); continue; }
+                    made.Add(Path.GetFileName(path));
+                    if (skipped > 0) notes.Add(Vault.FlavorName(f) + ": " + skipped + " locked file(s) skipped");
+                }
+                if (made.Count == 0) throw new Exception("Nothing to back up. " + string.Join("; ", notes));
+                return (made.Count == 1 ? label + " created: " + made[0] : label + ": created " + made.Count + " backups")
+                       + (notes.Count > 0 ? " (" + string.Join("; ", notes) + ")" : "");
+            }, onSuccess, notify);
+        }
+
+        public void Restore(BackupInfo b)
+        {
+            string gameDir = Vault.FlavorDir(Settings.InstallPath, b.Flavor), dir = Settings.BackupPath;
+            RunOperation("Restoring", op =>
+            {
+                int skipped;
+                op.Stage = "Saving the current " + Vault.FlavorName(b.Flavor) + " folders"; op.Progress(0, 0);
+                string safety = Vault.Create(gameDir, b.Flavor, dir, b.Content, "before-restore", op.Progress, true, out skipped);
+                if (Vault.WowRunning()) throw new Exception("World of Warcraft was started. Restore cancelled; nothing was changed.");
+                op.Stage = "Restoring " + Vault.FlavorName(b.Flavor); op.Progress(0, 0);
+                Vault.Restore(b.Path, gameDir, op.Progress);
+                return "Restored the " + Vault.FlavorName(b.Flavor) + " backup from " + b.Date.ToString("yyyy-MM-dd HH:mm") + "." +
+                       (safety != null ? " Your previous folders were saved as " + Path.GetFileName(safety) : "");
+            }, null, false);
+        }
+
+        public class Op
+        {
+            public volatile string Stage;
+            public ProgressFn Progress;
+        }
+
+        void RunOperation(string label, Func<Op, string> work, Action onSuccess, bool notify)
+        {
+            if (Busy) { Notify("Another backup or restore is still running.", true); return; }
+            Busy = true;
+            CurrentStage = label;
+            CurrentPct = 0;
+            if (form != null) form.OperationStarted(label);
+            Log.Write(label + " started");
+            var op = new Op { Stage = label };
+            op.Progress = (done, total) =>
+            {
+                string stage = op.Stage;
+                int pct = total > 0 ? (int)Math.Min(100, done * 100 / total) : 0;
+                ui.BeginInvoke(new Action(() =>
+                {
+                    CurrentStage = stage;
+                    CurrentPct = pct;
+                    if (form != null) form.OperationProgress(stage, pct);
+                }));
+            };
+            var th = new Thread(() =>
+            {
+                string result = null;
+                Exception error = null;
+                try
+                {
+                    result = work(op);
+                }
+                catch (Exception ex) { error = ex; }
+                ui.BeginInvoke(new Action(() =>
+                {
+                    Busy = false;
+                    CurrentStage = null;
+                    Log.Write(error == null ? result : label + " FAILED: " + error.Message);
+                    if (error == null && onSuccess != null) onSuccess();
+                    if (form != null) form.OperationFinished(label, result, error);
+                    if (notify) Notify(error == null ? result : label + " failed: " + error.Message, error != null);
+                }));
+            });
+            th.IsBackground = true;
+            th.Start();
+        }
+    }
+
+    // ---------------------------------------------------------------- icon
+
+    static class AppIcon
+    {
+        [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr h);
+
+        public static Bitmap Draw(int size)
+        {
+            var bmp = new Bitmap(size, size, PixelFormat.Format32bppArgb);
+            using (var g = Graphics.FromImage(bmp))
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+                g.Clear(Color.Transparent);
+                float pen = Math.Max(1f, size / 16f);
+                var rect = new RectangleF(pen / 2, pen / 2, size - pen, size - pen);
+                using (GraphicsPath path = RoundRect(rect, size * 0.22f))
+                {
+                    using (var fill = new LinearGradientBrush(rect, Color.FromArgb(44, 78, 122), Color.FromArgb(18, 32, 56), 90f))
+                        g.FillPath(fill, path);
+                    using (var p = new Pen(Color.FromArgb(232, 179, 60), pen))
+                        g.DrawPath(p, path);
+                }
+                using (var f = new Font("Segoe UI", size * 0.6f, FontStyle.Bold, GraphicsUnit.Pixel))
+                using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+                using (var b = new SolidBrush(Color.FromArgb(245, 196, 80)))
+                    g.DrawString("W", f, b, new RectangleF(0, size * 0.03f, size, size), sf);
+            }
+            return bmp;
+        }
+
+        static GraphicsPath RoundRect(RectangleF r, float radius)
+        {
+            float d = radius * 2;
+            var p = new GraphicsPath();
+            p.AddArc(r.X, r.Y, d, d, 180, 90);
+            p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            p.CloseFigure();
+            return p;
+        }
+
+        public static Icon MakeIcon(int size)
+        {
+            using (Bitmap bmp = Draw(size))
+            {
+                IntPtr h = bmp.GetHicon();
+                Icon icon = (Icon)Icon.FromHandle(h).Clone();
+                DestroyIcon(h);
+                return icon;
+            }
+        }
+
+        // .ico with 32-bit DIB entries (the .NET Icon class can't read PNG entries)
+        public static void WriteIco(string path)
+        {
+            int[] sizes = { 16, 20, 24, 32, 40, 48, 64, 256 };
+            var images = new List<byte[]>();
+            foreach (int sz in sizes)
+                using (Bitmap bmp = Draw(sz)) images.Add(Dib(bmp));
+            using (var w = new BinaryWriter(File.Create(path)))
+            {
+                w.Write((short)0); w.Write((short)1); w.Write((short)sizes.Length);
+                int offset = 6 + 16 * sizes.Length;
+                for (int i = 0; i < sizes.Length; i++)
+                {
+                    byte dim = (byte)(sizes[i] >= 256 ? 0 : sizes[i]);
+                    w.Write(dim); w.Write(dim); w.Write((byte)0); w.Write((byte)0);
+                    w.Write((short)1); w.Write((short)32);
+                    w.Write(images[i].Length); w.Write(offset);
+                    offset += images[i].Length;
+                }
+                foreach (byte[] img in images) w.Write(img);
+            }
+        }
+
+        static byte[] Dib(Bitmap bmp)
+        {
+            int s = bmp.Width;
+            var ms = new MemoryStream();
+            var w = new BinaryWriter(ms);
+            w.Write(40); w.Write(s); w.Write(s * 2); w.Write((short)1); w.Write((short)32);
+            w.Write(0); w.Write(0); w.Write(0); w.Write(0); w.Write(0); w.Write(0);
+            for (int y = s - 1; y >= 0; y--)
+                for (int x = 0; x < s; x++)
+                {
+                    Color c = bmp.GetPixel(x, y);
+                    w.Write(c.B); w.Write(c.G); w.Write(c.R); w.Write(c.A);
+                }
+            w.Write(new byte[((s + 31) / 32) * 4 * s]); // AND mask (unused with alpha)
+            w.Flush();
+            return ms.ToArray();
+        }
+    }
+}
