@@ -1,11 +1,11 @@
 # Third-party notices
 
-WoW Vault's release exe contains the following third-party component.
+WoW Vault's release zip contains the following third-party component.
 
 ## Microsoft Edge WebView2 SDK
 
 Files: `Microsoft.Web.WebView2.Core.dll`, `Microsoft.Web.WebView2.WinForms.dll`, `WebView2Loader.dll`
-(NuGet package `Microsoft.Web.WebView2`, version 1.0.4370.26, downloaded by `build.ps1` and embedded into `WowVault.exe`).
+(NuGet package `Microsoft.Web.WebView2`, version 1.0.4370.26, downloaded by `build.ps1` and shipped unmodified next to `WowVault.exe`).
 
 ```
 Copyright (C) Microsoft Corporation. All rights reserved.

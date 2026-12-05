@@ -18,7 +18,6 @@ namespace WowVault
     class WebWindow : Form
     {
         const string Host = "app.wowvault";
-        static bool loaderSet;
 
         readonly TrayApp app;
         readonly Settings s;
@@ -72,11 +71,7 @@ namespace WowVault
         {
             try
             {
-                if (!loaderSet)
-                {
-                    CoreWebView2Environment.SetLoaderDllFolderPath(Path.Combine(Program.AppDir, "lib"));
-                    loaderSet = true;
-                }
+                // WebView2Loader.dll and the two WebView2 assemblies sit next to WowVault.exe
                 var env = await CoreWebView2Environment.CreateAsync(null, Path.Combine(Log.Dir, "WebView2"), null);
                 await web.EnsureCoreWebView2Async(env);
                 CoreWebView2 cw = web.CoreWebView2;
@@ -87,7 +82,9 @@ namespace WowVault
                 cw.Settings.AreBrowserAcceleratorKeysEnabled = false;
                 cw.Settings.IsGeneralAutofillEnabled = false;
                 cw.Settings.IsPasswordAutosaveEnabled = false;
-                cw.SetVirtualHostNameToFolderMapping(Host, Path.Combine(Program.AppDir, "ui"), CoreWebView2HostResourceAccessKind.Deny);
+                // the page's files (ui/*) are embedded in the exe and served from memory, never written to disk
+                cw.AddWebResourceRequestedFilter("https://" + Host + "/*", CoreWebView2WebResourceContext.All);
+                cw.WebResourceRequested += (o, e) => e.Response = ServeEmbedded(env, e.Request.Uri);
                 cw.NewWindowRequested += (o, e) => e.Handled = true;
                 cw.NavigationStarting += (o, e) =>
                 {
@@ -104,6 +101,27 @@ namespace WowVault
                     Program.AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 Close();
             }
+        }
+
+        static readonly Dictionary<string, string> MimeTypes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            { ".html", "text/html; charset=utf-8" }, { ".css", "text/css; charset=utf-8" },
+            { ".js", "text/javascript; charset=utf-8" }, { ".svg", "image/svg+xml" }, { ".png", "image/png" },
+        };
+
+        static CoreWebView2WebResourceResponse ServeEmbedded(CoreWebView2Environment env, string uri)
+        {
+            string path = new Uri(uri).AbsolutePath.TrimStart('/');
+            if (path.Length == 0) path = "index.html";
+            Stream res = path.Contains("..") ? null
+                : System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream("ui/" + path);
+            if (res == null) return env.CreateWebResourceResponse(null, 404, "Not Found", "");
+            var mem = new MemoryStream();
+            using (res) res.CopyTo(mem);
+            mem.Position = 0;
+            string mime;
+            if (!MimeTypes.TryGetValue(Path.GetExtension(path), out mime)) mime = "application/octet-stream";
+            return env.CreateWebResourceResponse(mem, 200, "OK", "Content-Type: " + mime + "\r\nCache-Control: no-store");
         }
 
         public void ShowFromTray()
@@ -126,7 +144,10 @@ namespace WowVault
             {
                 switch (cmd)
                 {
-                    case "ready": pageReady = true; SendState(); break;
+                    case "ready":
+                        pageReady = true;
+                        SendState();
+                        break;
                     case "refresh": SendState(); break;
                     case "drag":
                         ReleaseCapture();
@@ -144,6 +165,16 @@ namespace WowVault
                     case "showFile": OpenInExplorer(Str(m, "path"), true); break;
                     case "openLog": OpenInExplorer(Path.Combine(Log.Dir, "log.txt"), true); break;
                     case "browse": DoBrowse(Str(m, "which")); break;
+                    case "clearLog":
+                        Log.Clear();
+                        SendState();
+                        Toast("Log deleted", true);
+                        break;
+                    case "checkUpdates": app.CheckForUpdates(true); break;
+                   case "openReleases":
+                        string url = app.Update != null && app.Update.PageUrl.StartsWith("https://github.com/") ? app.Update.PageUrl : Updater.ReleasesPage;
+                        Process.Start(url);
+                        break;
                     case "set": DoSet(m); break;
                 }
             }
@@ -247,6 +278,20 @@ namespace WowVault
                     catch (Exception ex) { Alert("Couldn't change the startup setting", ex.Message); }
                     break;
                 case "autoBackup": s.AutoBackup = Bool(m, "value"); s.Save(); break;
+                case "logDays":
+                    int days;
+                    if (int.TryParse(Str(m, "value"), out days) && days >= 0)
+                    {
+                        s.LogDays = days;
+                        s.Save();
+                        Log.Trim(days);
+                    }
+                    break;
+                case "checkUpdates":
+                    s.CheckUpdates = Bool(m, "value");
+                    s.Save();
+                    if (s.CheckUpdates) app.CheckForUpdates(false);
+                    break;
                 case "period":
                     Period p;
                     if (Enum.TryParse(Str(m, "value"), out p)) { s.Period = p; s.Save(); }
@@ -292,7 +337,7 @@ namespace WowVault
             Post(new Dictionary<string, object> { { "type", "toast" }, { "text", text }, { "ok", ok } });
         }
 
-        static string Iso(DateTime d) { return d == DateTime.MinValue ? null : d.ToString("yyyy-MM-ddTHH:mm:ss"); }
+        static string Iso(DateTime d) { return d == DateTime.MinValue ? null : d.ToString("yyyy-MM-ddTHH:mm:ss", System.Globalization.CultureInfo.InvariantCulture); }
 
         public void SendState()
         {
@@ -336,7 +381,15 @@ namespace WowVault
                     {
                         { "runOnStartup", Settings.RunOnStartup }, { "autoBackup", s.AutoBackup },
                         { "period", s.Period.ToString() }, { "installPath", s.InstallPath }, { "backupPath", s.BackupPath },
+                        { "checkUpdates", s.CheckUpdates }, { "logDays", s.LogDays },
                     } },
+                { "log", new Dictionary<string, object> { { "size", Log.Size() }, { "sizeText", Vault.Size(Log.Size()) } } },
+                { "update", app.Update == null ? null : new Dictionary<string, object>
+                    {
+                        { "version", app.Update.Version.ToString() }, { "title", app.Update.Title },
+                        { "notes", app.Update.Notes },
+                    } },
+                { "lastUpdateCheck", Iso(s.LastUpdateCheck) },
                 { "versions", versions },
                 { "backups", list },
                 { "summary", new Dictionary<string, object>
@@ -350,6 +403,12 @@ namespace WowVault
                         { "gameRunning", Vault.WowRunning() },
                     } },
             });
+        }
+
+        public void UpdateCheckDone(UpdateInfo info, Exception error)
+        {
+            if (error != null) Alert("Couldn't check for updates", error.Message + "\n\nYou can always find new versions at " + Updater.ReleasesPage);
+            else if (info == null) Toast("You have the latest version (" + Program.Version + ")", true);
         }
 
         // called by TrayApp on the UI thread

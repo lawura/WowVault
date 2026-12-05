@@ -1,10 +1,6 @@
-﻿// WoW Vault - tray app that backs up and restores World of Warcraft WTF / Interface folders.
-// Build (PowerShell):
-//   & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /optimize+
-//     /win32icon:WowVault.ico /r:System.Core.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll
-//     /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /out:WowVault.exe WowVault.cs
-// Command line: --startup (delayed start, tray only), --exit (close the running copy),
-//               --write-icon <path> (write the app icon as .ico)
+// WoW Vault - tray app that backs up and restores World of Warcraft WTF / Interface folders.
+// Build with build.ps1. Command line: --startup (delayed start, tray only), --exit (close the running copy),
+// --write-icon <path> (write the app icon as .ico)
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -22,51 +18,33 @@ using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
+// File properties shown in Explorer (keep the version in step with Program.Version; build.ps1 checks it)
+[assembly: System.Reflection.AssemblyTitle("WoW Vault")]
+[assembly: System.Reflection.AssemblyDescription("Backs up and restores World of Warcraft settings and addons")]
+[assembly: System.Reflection.AssemblyProduct("WoW Vault")]
+[assembly: System.Reflection.AssemblyCompany("WoW Vault contributors")]
+[assembly: System.Reflection.AssemblyCopyright("Copyright (c) 2026 WoW Vault contributors. MIT licence.")]
+[assembly: System.Reflection.AssemblyVersion("2.1.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("2.1.0.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("2.1.0")]
+
 namespace WowVault
 {
     static class Program
     {
         public const string AppName = "WoW Vault";
         public const string Id = "WowVault";
-        public const string Version = "2.0.0";
+        public const string Version = "2.1.0";
 
-        [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
-
-        // Embedded files (WebView2 DLLs, ui/*) are unpacked here once per version
-        public static string AppDir
+        // Versions up to 2.0.x unpacked their files to %LOCALAPPDATA%\WowVault\app; no longer needed
+        static void RemoveOldUnpackedFiles()
         {
-            get { return Path.Combine(Log.Dir, "app", Version); }
-        }
-
-        static void UnpackResources()
-        {
-            var asm = System.Reflection.Assembly.GetExecutingAssembly();
-            foreach (string name in asm.GetManifestResourceNames())
-            {
-                if (!name.StartsWith("lib/") && !name.StartsWith("ui/")) continue;
-                string dest = Path.Combine(AppDir, name.Replace('/', '\\'));
-                using (Stream src = asm.GetManifestResourceStream(name))
-                {
-                    var fi = new FileInfo(dest);
-                    if (fi.Exists && fi.Length == src.Length && !name.StartsWith("ui/")) continue; // DLLs may be in use
-                    Directory.CreateDirectory(Path.GetDirectoryName(dest));
-                    try { using (var f = File.Create(dest)) src.CopyTo(f); }
-                    catch (IOException) { } // locked by a running WebView: keep the existing copy
-                }
-            }
-            // drop folders of other versions
             try
             {
-                foreach (string d in Directory.GetDirectories(Path.Combine(Log.Dir, "app")))
-                    if (!Path.GetFileName(d).Equals(Version, StringComparison.OrdinalIgnoreCase))
-                        try { Directory.Delete(d, true); } catch { }
+                string dir = Path.Combine(Log.Dir, "app");
+                if (Directory.Exists(dir)) Directory.Delete(dir, true);
             }
             catch { }
-            AppDomain.CurrentDomain.AssemblyResolve += (s, e) =>
-            {
-                string file = Path.Combine(AppDir, "lib", new System.Reflection.AssemblyName(e.Name).Name + ".dll");
-                return File.Exists(file) ? System.Reflection.Assembly.LoadFrom(file) : null;
-            };
         }
 
         [STAThread]
@@ -82,11 +60,10 @@ namespace WowVault
             if (!created) { Signal("Show"); return; }
             try
             {
-                try { SetProcessDPIAware(); } catch { }
-                Application.EnableVisualStyles();
+                Application.EnableVisualStyles(); // DPI awareness comes from WowVault.manifest
                 Application.SetCompatibleTextRenderingDefault(false);
                 Log.Write("Started v" + Version + (args.Contains("--startup") ? " (startup)" : ""));
-                try { UnpackResources(); } catch (Exception ex) { Log.Write("Unpack failed: " + ex.Message); }
+                RemoveOldUnpackedFiles();
                 Application.Run(new TrayApp(args.Contains("--startup")));
             }
             finally { mutex.ReleaseMutex(); mutex.Dispose(); }
@@ -110,6 +87,13 @@ namespace WowVault
         {
             get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), Program.Id); }
         }
+        public static string FilePath
+        {
+            get { return Path.Combine(Dir, "log.txt"); }
+        }
+
+        const string Stamp = "yyyy-MM-dd HH:mm:ss";
+
         public static void Write(string msg)
         {
             try
@@ -117,11 +101,54 @@ namespace WowVault
                 lock (Lock)
                 {
                     Directory.CreateDirectory(Dir);
-                    string p = Path.Combine(Dir, "log.txt");
-                    var fi = new FileInfo(p);
-                    if (fi.Exists && fi.Length > 512 * 1024) File.Delete(p);
-                    File.AppendAllText(p, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "  " + msg + Environment.NewLine);
+                    var fi = new FileInfo(FilePath);
+                    if (fi.Exists && fi.Length > 512 * 1024) File.Delete(FilePath); // hard cap, whatever the clean-up setting
+                    File.AppendAllText(FilePath, DateTime.Now.ToString(Stamp, System.Globalization.CultureInfo.InvariantCulture) + "  " + msg + Environment.NewLine);
                 }
+            }
+            catch { }
+        }
+
+        public static long Size()
+        {
+            try { var fi = new FileInfo(FilePath); return fi.Exists ? fi.Length : 0; } catch { return 0; }
+        }
+
+        public static void Clear()
+        {
+            lock (Lock)
+            {
+                if (File.Exists(FilePath)) File.Delete(FilePath);
+            }
+            Write("Log cleared");
+        }
+
+        // Removes entries older than the given number of days (0 = keep everything).
+        // Lines without a timestamp stay with the entry they belong to.
+        public static void Trim(int days)
+        {
+            if (days <= 0) return;
+            try
+            {
+                int removed = 0;
+                lock (Lock)
+                {
+                    if (!File.Exists(FilePath)) return;
+                    DateTime cutoff = DateTime.Now.AddDays(-days);
+                    var keep = new List<string>();
+                    bool keeping = true;
+                    foreach (string line in File.ReadAllLines(FilePath))
+                    {
+                        DateTime t;
+                        if (line.Length >= Stamp.Length &&
+                            DateTime.TryParseExact(line.Substring(0, Stamp.Length), Stamp, System.Globalization.CultureInfo.InvariantCulture,
+                                System.Globalization.DateTimeStyles.None, out t))
+                            keeping = t >= cutoff;
+                        if (keeping) keep.Add(line); else removed++;
+                    }
+                    if (removed > 0) File.WriteAllLines(FilePath, keep);
+                }
+                if (removed > 0) Write("Log clean-up: removed " + removed + " line(s) older than " + days + " days");
             }
             catch { }
         }
@@ -200,26 +227,57 @@ namespace WowVault
             return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "WoW Backups");
         }
         public DateTime LastAuto = DateTime.MinValue;
+        public bool CheckUpdates = true;
+        public DateTime LastUpdateCheck = DateTime.MinValue;
+        public string NotifiedVersion = "";   // last version announced in a tray balloon (once per version)
+        public int LogDays = 30;              // log entries older than this are removed; 0 = keep
 
+        // Finds the Battle.net install (the folder holding _retail_, _classic_, ...). Candidates in order:
+        //  1. Battle.net's uninstall entry "World of Warcraft" (InstallLocation) - the most reliable;
+        //  2. HKLM\...\Blizzard Entertainment\World of Warcraft\InstallPath - private-server clients
+        //     (e.g. 3.3.5a) often overwrite this one, so it only counts if it holds version folders;
+        //  3. common install folders.
+        // The first candidate that contains at least one _name_ folder wins.
         static string DefaultInstallPath()
         {
-            try
+            var candidates = new List<string>();
+            foreach (string key in new[] {
+                @"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\World of Warcraft",
+                @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\World of Warcraft" })
             {
-                using (var k = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\WOW6432Node\Blizzard Entertainment\World of Warcraft"))
+                try
                 {
-                    string p = k == null ? null : k.GetValue("InstallPath") as string;
-                    if (!string.IsNullOrEmpty(p) && Directory.Exists(p))
-                    {
-                        string flavor;
-                        return InstallFromVersionFolder(p, out flavor);
-                    }
+                    using (var k = Registry.LocalMachine.OpenSubKey(key))
+                        if (k != null) candidates.Add(k.GetValue("InstallLocation") as string);
                 }
+                catch { }
             }
-            catch { }
-            foreach (string drive in new[] { "C", "D", "E", "F" })
+            foreach (string key in new[] {
+                @"SOFTWARE\WOW6432Node\Blizzard Entertainment\World of Warcraft",
+                @"SOFTWARE\Blizzard Entertainment\World of Warcraft" })
             {
-                foreach (string dir in new[] { @":\World of Warcraft", @":\Program Files (x86)\World of Warcraft", @":\Games\World of Warcraft" })
-                    if (Directory.Exists(drive + dir)) return drive + dir;
+                try
+                {
+                    using (var k = Registry.LocalMachine.OpenSubKey(key))
+                        if (k != null) candidates.Add(k.GetValue("InstallPath") as string);
+                }
+                catch { }
+            }
+            foreach (string drive in new[] { "C", "D", "E", "F", "G" })
+                foreach (string dir in new[] { @":\World of Warcraft", @":\Program Files (x86)\World of Warcraft",
+                                               @":\Program Files\World of Warcraft", @":\Games\World of Warcraft" })
+                    candidates.Add(drive + dir);
+
+            foreach (string c in candidates)
+            {
+                if (string.IsNullOrEmpty(c)) continue;
+                try
+                {
+                    string flavor;
+                    string p = InstallFromVersionFolder(c.TrimEnd('\\'), out flavor); // a _retail_ path -> its parent
+                    if (Directory.Exists(p) && Vault.FindFlavors(p).Count > 0) return p;
+                }
+                catch { }
             }
             return @"C:\Program Files (x86)\World of Warcraft";
         }
@@ -259,6 +317,10 @@ namespace WowVault
                     s.BackupPath = Convert.ToString(k.GetValue("BackupPath", s.BackupPath));
                     long ticks;
                     if (long.TryParse(Convert.ToString(k.GetValue("LastAuto", "")), out ticks)) s.LastAuto = new DateTime(ticks);
+                    s.CheckUpdates = Convert.ToInt32(k.GetValue("CheckUpdates", 1)) != 0;
+                    if (long.TryParse(Convert.ToString(k.GetValue("LastUpdateCheck", "")), out ticks)) s.LastUpdateCheck = new DateTime(ticks);
+                    s.NotifiedVersion = Convert.ToString(k.GetValue("NotifiedVersion", ""));
+                    s.LogDays = Math.Max(0, Convert.ToInt32(k.GetValue("LogDays", 30)));
                 }
             }
             catch (Exception ex) { Log.Write("Settings load failed: " + ex.Message); }
@@ -280,6 +342,10 @@ namespace WowVault
                     k.DeleteValue("Content", false);
                     k.SetValue("BackupPath", BackupPath);
                     k.SetValue("LastAuto", LastAuto == DateTime.MinValue ? "" : LastAuto.Ticks.ToString());
+                    k.SetValue("CheckUpdates", CheckUpdates ? 1 : 0, RegistryValueKind.DWord);
+                    k.SetValue("LastUpdateCheck", LastUpdateCheck == DateTime.MinValue ? "" : LastUpdateCheck.Ticks.ToString());
+                    k.SetValue("NotifiedVersion", NotifiedVersion ?? "");
+                    k.SetValue("LogDays", LogDays, RegistryValueKind.DWord);
                 }
             }
             catch (Exception ex) { Log.Write("Settings save failed: " + ex.Message); }
@@ -420,7 +486,7 @@ namespace WowVault
                 Match m = NameRx.Match(System.IO.Path.GetFileName(f));
                 if (!m.Success) continue;
                 DateTime d;
-                if (!DateTime.TryParseExact(m.Groups[2].Value, "yyyy-MM-dd_HH-mm-ss", null,
+                if (!DateTime.TryParseExact(m.Groups[2].Value, "yyyy-MM-dd_HH-mm-ss", System.Globalization.CultureInfo.InvariantCulture,
                         System.Globalization.DateTimeStyles.None, out d)) continue;
                 string tag = m.Groups[3].Value.ToUpperInvariant();
                 var b = new BackupInfo
@@ -465,7 +531,7 @@ namespace WowVault
             Directory.CreateDirectory(backupDir);
             EnsureSpace(backupDir, total + Reserve, "back up " + Describe(c) + " (" + Size(total) + " before compression)");
             name = CleanName(name);
-            string fileName = "WoW_" + flavor + "_" + DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss") + "_" + Tag(c)
+            string fileName = "WoW_" + flavor + "_" + DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss", System.Globalization.CultureInfo.InvariantCulture) + "_" + Tag(c)
                               + (name.Length > 0 ? "_" + name : "") + ".zip";
             string final = System.IO.Path.Combine(backupDir, fileName);
             string tmp = final + ".partial";
@@ -625,6 +691,9 @@ namespace WowVault
         public bool Busy { get; private set; }
         public string CurrentStage { get; private set; }   // of the running operation, for a window opened mid-way
         public int CurrentPct { get; private set; }
+        public UpdateInfo Update { get; private set; }      // newer release found on GitHub, if any
+        System.Windows.Forms.Timer updateTimer;
+        bool checking;
 
         public TrayApp(bool startup)
         {
@@ -679,11 +748,61 @@ namespace WowVault
                 Visible = true,
             };
             tray.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) ShowMain(); };
+            tray.BalloonTipClicked += (s, e) => ShowMain();
 
             autoTimer = new System.Windows.Forms.Timer { Interval = 60000 };
             autoTimer.Tick += (s, e) => CheckAutoBackup();
             autoTimer.Start();
             CheckAutoBackup();
+
+            // update check: 1 minute after start, then whenever the last check is a day old
+            updateTimer = new System.Windows.Forms.Timer { Interval = 60000 };
+            Log.Trim(Settings.LogDays);
+            updateTimer.Tick += (s, e) =>
+            {
+                updateTimer.Interval = 3600000;
+                Log.Trim(Settings.LogDays); // hourly; cheap, the log is capped at 512 KB
+                if (Settings.CheckUpdates && DateTime.Now - Settings.LastUpdateCheck >= TimeSpan.FromHours(24)) CheckForUpdates(false);
+            };
+            updateTimer.Start();
+        }
+
+        // Asks GitHub for the latest release. manual = from the "Check for updates" button (always reports a result).
+        public void CheckForUpdates(bool manual)
+        {
+            if (checking) return;
+            checking = true;
+            var th = new Thread(() =>
+            {
+                UpdateInfo info = null;
+                Exception error = null;
+                try { info = Updater.Check(); } catch (Exception ex) { error = ex; }
+                ui.BeginInvoke(new Action(() =>
+                {
+                    checking = false;
+                    if (error != null) Log.Write("Update check failed: " + error.Message);
+                    else
+                    {
+                        Update = info;
+                        Settings.LastUpdateCheck = DateTime.Now;
+                        if (info != null && info.Version.ToString() != Settings.NotifiedVersion)
+                        {
+                            Log.Write("Update available: " + info.Version);
+                            Settings.NotifiedVersion = info.Version.ToString();
+                            if (form == null || !form.Visible)
+                                Notify(Program.AppName + " " + info.Version + " is available. Click here for details.", false);
+                        }
+                        Settings.Save();
+                    }
+                    if (form != null)
+                    {
+                        form.SendState();
+                        if (manual) form.UpdateCheckDone(info, error);
+                    }
+                }));
+            });
+            th.IsBackground = true;
+            th.Start();
         }
 
         public void ShowMain()
@@ -697,24 +816,11 @@ namespace WowVault
                 {
                     if (form == w) form = null;
                     w.Dispose();
-                    TrimMemory();
+                    GC.Collect();
                 };
                 form = w;
             }
             form.ShowFromTray();
-        }
-
-        [DllImport("kernel32.dll")] static extern bool SetProcessWorkingSetSize(IntPtr proc, IntPtr min, IntPtr max);
-
-        static void TrimMemory()
-        {
-            try
-            {
-                GC.Collect();
-                GC.WaitForPendingFinalizers();
-                SetProcessWorkingSetSize(Process.GetCurrentProcess().Handle, (IntPtr)(-1), (IntPtr)(-1));
-            }
-            catch { }
         }
 
         void ExitApp(bool ask)
@@ -803,7 +909,7 @@ namespace WowVault
                 if (Vault.WowRunning()) throw new Exception("World of Warcraft was started. Restore cancelled; nothing was changed.");
                 op.Stage = "Restoring " + Vault.FlavorName(b.Flavor); op.Progress(0, 0);
                 Vault.Restore(b.Path, gameDir, op.Progress);
-                return "Restored the " + Vault.FlavorName(b.Flavor) + " backup from " + b.Date.ToString("yyyy-MM-dd HH:mm") + "." +
+                return "Restored the " + Vault.FlavorName(b.Flavor) + " backup from " + b.Date.ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture) + "." +
                        (safety != null ? " Your previous folders were saved as " + Path.GetFileName(safety) : "");
             }, null, false);
         }

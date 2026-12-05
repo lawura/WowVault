@@ -49,6 +49,18 @@
 
       <!-- ============ BACKUPS ============ -->
       <section class="page active" id="page-backups">
+        <div class="update-banner" id="updateBanner" hidden>
+          <svg viewBox="0 0 24 24" class="update-ico"><path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 19h14"/></svg>
+          <div class="update-text">
+            <div class="update-title" id="updateTitle"></div>
+            <div class="update-sub" id="updateSub"></div>
+          </div>
+          <div class="update-actions" id="updateActions">
+            <button class="btn ghost small" id="btnUpdateNotes">What's new</button>
+            <button class="btn primary small" id="btnUpdate">Download</button>
+          </div>
+        </div>
+
         <div class="hero">
           <div class="status-ring" id="statusRing">
             <svg viewBox="0 0 24 24" class="ico-ok"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
@@ -116,6 +128,11 @@
           </div>
         </div>
 
+        <div class="row">
+          <div class="row-text"><div class="row-label">Check for updates automatically</div><div class="row-hint">Once a day, ask GitHub whether a new version of WoW Vault is out, and show a notice if there is. WoW Vault never downloads or installs anything by itself.</div></div>
+          <label class="switch"><input type="checkbox" id="optUpdates"><span></span></label>
+        </div>
+
         <h3 class="section">Folders</h3>
         <div class="field-label">World of Warcraft install folder</div>
         <div class="path-row">
@@ -132,6 +149,23 @@
         <p class="hint-text"><b>WTF</b> holds your settings, keybindings, macros and addon settings. <b>Interface</b> holds the addons themselves and is much larger.</p>
         <div class="card versions" id="versionGrid"></div>
 
+        <h3 class="section">Log</h3>
+        <div class="row">
+          <div class="row-text"><div class="row-label">Clean up the log automatically</div><div class="row-hint">WoW Vault writes what it does (backups, restores, updates, errors) to a small log file. Current size: <b id="logSize"></b></div></div>
+          <div class="select-wrap">
+            <select id="optLogDays">
+              <option value="0">Never</option>
+              <option value="7">Keep 1 week</option>
+              <option value="30">Keep 1 month</option>
+              <option value="90">Keep 3 months</option>
+            </select>
+          </div>
+        </div>
+        <div class="log-buttons">
+          <button class="btn secondary small" id="btnOpenLog">Open log</button>
+          <button class="btn ghost small" id="btnClearLog">Delete log</button>
+        </div>
+
         <p class="note">When an automatic backup is due while the game is open, it waits until you close WoW, because the game saves your settings when it exits. “Back up now” works while the game is open.</p>
       </section>
 
@@ -147,6 +181,11 @@
           <div>
             <div class="about-name">WoW Vault <span class="muted" id="aboutVersion"></span></div>
             <div class="muted">Backs up and restores World of Warcraft settings and addons.</div>
+            <div class="muted small-text" id="updateCheckText"></div>
+          </div>
+          <div class="about-buttons">
+            <button class="btn secondary" id="btnCheckUpdates">Check for updates</button>
+            <button class="btn ghost small" id="btnReleases">Releases on GitHub</button>
           </div>
         </div>
 

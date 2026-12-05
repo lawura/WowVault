@@ -286,6 +286,13 @@ function renderSettings() {
   const set = state.settings, sum = state.summary;
   $("optStartup").checked = set.runOnStartup;
   $("optAuto").checked = set.autoBackup;
+  $("optUpdates").checked = set.checkUpdates;
+  const logSel = $("optLogDays");
+  if (![...logSel.options].some((o) => o.value === String(set.logDays))) {
+    logSel.add(new Option("Keep " + set.logDays + " days", String(set.logDays)));
+  }
+  logSel.value = String(set.logDays);
+  $("logSize").textContent = state.log.size > 0 ? state.log.sizeText : "empty";
   $("optPeriod").value = set.period;
   $("periodRow").classList.toggle("disabled", !set.autoBackup);
   if (set.autoBackup) {
@@ -332,6 +339,46 @@ $("btnCopySync").onclick = () => {
   navigator.clipboard.writeText($("syncCmds").textContent).then(() => toast("Commands copied"), () => toast("Couldn't copy", false));
 };
 $("btnLog").onclick = () => send("openLog");
+$("btnOpenLog").onclick = () => send("openLog");
+$("optLogDays").onchange = (e) => send("set", { key: "logDays", value: e.target.value });
+$("btnClearLog").onclick = async () => {
+  const ok = await dialog({
+    title: "Delete the log?",
+    html: "The log (" + esc(state.log.sizeText) + ") lists what WoW Vault has done. It's only useful for tracking down problems. Your backups and settings aren't affected.",
+    ok: "Delete log", danger: true,
+  });
+  if (ok) send("clearLog");
+};
+
+// ---------------------------------------------------------------- updates
+
+function renderUpdate() {
+  const u = state.update;
+  $("updateBanner").hidden = !u;
+  if (u) {
+    $("updateTitle").textContent = "WoW Vault " + u.version + " is available";
+    $("updateSub").textContent = "You have " + state.version + ". Download the new zip, exit WoW Vault from the tray, and unzip it over your current WoW Vault folder. Your settings and backups stay.";
+  }
+  const last = parseDate(state.lastUpdateCheck);
+  $("updateCheckText").textContent = u
+    ? "Version " + u.version + " is available (see the Backups page)."
+    : last ? "Up to date · last checked " + rel(last) : "";
+}
+
+$("btnUpdate").onclick = () => send("openReleases");
+$("btnUpdateNotes").onclick = async () => {
+  const u = state.update;
+  const notes = (u.notes || "").trim();
+  const open = await dialog({
+    title: u.title || "WoW Vault " + u.version,
+    html: notes ? '<div class="notes">' + esc(notes) + "</div>" : "No release notes.",
+    ok: "Open on GitHub", cancel: "Close",
+  });
+  if (open) send("openReleases");
+};
+$("btnCheckUpdates").onclick = () => { send("checkUpdates"); toast("Checking for updates…"); };
+$("btnReleases").onclick = () => send("openReleases");
+$("optUpdates").onchange = (e) => send("set", { key: "checkUpdates", value: e.target.checked });
 
 // ---------------------------------------------------------------- messages from the app
 
@@ -345,6 +392,7 @@ function render() {
   renderList();
   renderSettings();
   setBusy(state.busy, state.stage, state.pct);
+  renderUpdate();
 }
 
 if (host) {
