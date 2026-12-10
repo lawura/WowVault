@@ -1,0 +1,27 @@
+# Settings for the project's web page (GitHub Pages builds it from README.md)
+title: WoW Vault
+tagline: WoW UI and settings backup and restore
+description: >-
+  Free WoW backup tool for Windows: back up and restore your World of Warcraft UI, settings, keybindings,
+  macros and addons. Open source.
+lang: en
+
+plugins:
+  - jekyll-seo-tag    # title, description and link-preview tags
+  - jekyll-sitemap    # sitemap.xml for search engines
+
+# picture used when the page is shared
+defaults:
+  - scope:
+      path: ""
+    values:
+      image: /docs/social-preview.png
+
+# source and build files don't belong on the web page
+exclude:
+  - "*.cs"
+  - "*.csproj"
+  - "*.slnx"
+  - "*.manifest"
+  - build.ps1
+  - ui/

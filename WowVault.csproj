@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <UseWindowsForms>true</UseWindowsForms>
+    <!-- build.ps1 uses the compiler built into Windows, which only understands C# 5 -->
+    <LangVersion>5</LangVersion>
+    <ApplicationIcon>WowVault.ico</ApplicationIcon>
+    <ApplicationManifest>WowVault.manifest</ApplicationManifest>
+    <!-- version and file properties are set in WowVault.cs -->
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- keep the version in step with $WebView2Version in build.ps1 -->
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4370.26" />
+    <Reference Include="System.IO.Compression" />
+    <Reference Include="System.IO.Compression.FileSystem" />
+    <Reference Include="System.Web.Extensions" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- the UI is embedded in the exe and served from memory -->
+    <EmbeddedResource Include="ui\*" LogicalName="ui/%(Filename)%(Extension)" />
+    <!-- built by code, no WinForms designer -->
+    <Compile Update="WebWindow.cs" SubType="Code" />
+  </ItemGroup>
+
+</Project>

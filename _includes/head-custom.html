@@ -1,0 +1,19 @@
+<link rel="icon" type="image/svg+xml" href="{{ '/docs/logo.svg' | relative_url }}">
+
+<!-- describes the app to search engines -->
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "WoW Vault",
+  "description": {{ site.description | jsonify }},
+  "applicationCategory": "UtilitiesApplication",
+  "operatingSystem": "Windows 10, Windows 11",
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+  "downloadUrl": "https://github.com/lawura/WowVault/releases/latest",
+  "license": "https://github.com/lawura/WowVault/blob/main/LICENSE",
+  "image": "{{ '/docs/logo.svg' | absolute_url }}",
+  "screenshot": "{{ '/docs/screenshot-backups.png' | absolute_url }}",
+  "url": "{{ '/' | absolute_url }}"
+}
+</script>

@@ -422,10 +422,11 @@ namespace WowVault
             Post(new Dictionary<string, object> { { "type", "op" }, { "state", "progress" }, { "stage", stage }, { "pct", pct } });
         }
 
-        public void OperationFinished(string label, string result, Exception error)
+        public void OperationFinished(string label, string result, Exception error, bool show = true)
         {
             Post(new Dictionary<string, object> { { "type", "op" }, { "state", "done" } });
             SendState();
+            if (!show) return;
             if (error == null) Toast(result, true);
             else Alert(label + " failed", error.Message);
         }

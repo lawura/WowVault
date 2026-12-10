@@ -11,10 +11,10 @@
 
   <header class="titlebar" id="titlebar">
     <div class="brand">
-      <svg class="logo" viewBox="0 0 32 32" aria-hidden="true">
-        <defs><linearGradient id="lg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2c4e7a"/><stop offset="1" stop-color="#122038"/></linearGradient></defs>
-        <rect x="1" y="1" width="30" height="30" rx="7" fill="url(#lg)" stroke="#e8b33c" stroke-width="2"/>
-        <text x="16" y="23" text-anchor="middle" font-family="Segoe UI" font-weight="700" font-size="19" fill="#f5c450">W</text>
+      <svg class="logo" viewBox="0 0 16 16" aria-hidden="true">
+        <rect width="16" height="16" rx="4" fill="#0c1845"/>
+        <path fill="#ec9a26" d="M0.5 4H2.7L6.06 12H3.86Z M15.5 4H13.3L9.94 12H12.14Z M8 3.3L8.85 4.7L8 6.1L7.15 4.7Z"/>
+        <path fill="#f6f2ea" d="M4 4H6.4L8 7.8L9.6 4H12L8 13.5Z"/>
       </svg>
       <span class="brand-name">WoW Vault</span>
     </div>
@@ -39,7 +39,7 @@
         <span>Settings</span>
       </button>
       <button class="nav-item" data-page="about">
-        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.01"/></svg>
+        <svg viewBox="-8 -4 32 40" style="fill:currentColor;stroke:none"><circle cx="8" cy="4" r="4"/><path d="M2 16c1.1 0 2 .9 2 2v8c0 1.1-.9 2-2 2H0v4h16v-4h-2c-1.1 0-2-.9-2-2V12H0v4Z"/></svg>
         <span>Help &amp; About</span>
       </button>
       <div class="sidebar-foot" id="versionText"></div>
@@ -158,6 +158,8 @@
               <option value="7">Keep 1 week</option>
               <option value="30">Keep 1 month</option>
               <option value="90">Keep 3 months</option>
+              <option value="180">Keep 6 months</option>
+              <option value="365">Keep 1 year</option>
             </select>
           </div>
         </div>
@@ -174,9 +176,10 @@
         <h1 class="page-title">Help &amp; About</h1>
 
         <div class="card about-card">
-          <svg class="about-logo" viewBox="0 0 32 32" aria-hidden="true">
-            <rect x="1" y="1" width="30" height="30" rx="7" fill="url(#lg)" stroke="#e8b33c" stroke-width="2"/>
-            <text x="16" y="23" text-anchor="middle" font-family="Segoe UI" font-weight="700" font-size="19" fill="#f5c450">W</text>
+          <svg class="about-logo" viewBox="281 183 680 680" aria-hidden="true">
+            <rect x="281" y="183" width="680" height="680" rx="170" fill="#0c1845"/>
+            <path fill="#ec9a26" d="M333 348H428L517.3 560.8L621 314L724.7 560.8L814 348H909L756 713H706L621 510.6L536 713H486Z"/>
+            <path fill="#f6f2ea" stroke="#0c1845" stroke-width="47.9" style="paint-order:stroke" d="M482 415H566L621 546L676 415H760L621 746Z"/>
           </svg>
           <div>
             <div class="about-name">WoW Vault <span class="muted" id="aboutVersion"></span></div>

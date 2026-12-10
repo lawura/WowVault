@@ -7,7 +7,6 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
-using System.Drawing.Text;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
@@ -24,9 +23,9 @@ using Microsoft.Win32;
 [assembly: System.Reflection.AssemblyProduct("WoW Vault")]
 [assembly: System.Reflection.AssemblyCompany("WoW Vault contributors")]
 [assembly: System.Reflection.AssemblyCopyright("Copyright (c) 2026 WoW Vault contributors. MIT licence.")]
-[assembly: System.Reflection.AssemblyVersion("2.1.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("2.1.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersion("2.1.0")]
+[assembly: System.Reflection.AssemblyVersion("2.1.1.0")]
+[assembly: System.Reflection.AssemblyFileVersion("2.1.1.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("2.1.1")]
 
 namespace WowVault
 {
@@ -34,7 +33,7 @@ namespace WowVault
     {
         public const string AppName = "WoW Vault";
         public const string Id = "WowVault";
-        public const string Version = "2.1.0";
+        public const string Version = "2.1.1";
 
         // Versions up to 2.0.x unpacked their files to %LOCALAPPDATA%\WowVault\app; no longer needed
         static void RemoveOldUnpackedFiles()
@@ -694,6 +693,12 @@ namespace WowVault
         public UpdateInfo Update { get; private set; }      // newer release found on GitHub, if any
         System.Windows.Forms.Timer updateTimer;
         bool checking;
+        // after a failed automatic backup: when to try again, which versions already have their zip, and the
+        // settings that applied (changing them retries at once and reports a new failure)
+        DateTime autoRetryAfter = DateTime.MinValue;
+        readonly HashSet<string> autoDone = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        bool autoFailed;
+        string autoSetup;
 
         public TrayApp(bool startup)
         {
@@ -845,17 +850,33 @@ namespace WowVault
         {
             if (!Settings.AutoBackup || Busy) return;
             if (DateTime.Now < Settings.NextAutoDue()) return;
+            string setup = Settings.InstallPath + "|" + Settings.BackupPath + "|" +
+                           string.Join(";", Settings.Versions.Select(v => v.Key + "=" + v.Value));
+            if (setup != autoSetup) { autoSetup = setup; ResetAutoRetry(); }
+            if (DateTime.Now < autoRetryAfter) return;
             if (Vault.WowRunning()) return; // the game saves its settings on exit, so wait for it to close
-            RunBackups("Automatic backup", "auto", () => { Settings.LastAuto = DateTime.Now; Settings.Save(); }, true);
+            bool repeat = autoFailed; // only the first failure is shown to the user; every one is logged
+            RunBackups("Automatic backup", "auto",
+                () => { ResetAutoRetry(); Settings.LastAuto = DateTime.Now; Settings.Save(); }, true,
+                () => { autoFailed = true; autoRetryAfter = DateTime.Now.AddHours(1); }, autoDone, repeat);
+        }
+
+        void ResetAutoRetry()
+        {
+            autoFailed = false;
+            autoRetryAfter = DateTime.MinValue;
+            autoDone.Clear();
         }
 
         public void BackupNow(string name, bool notify)
         {
-            RunBackups("Backup", name, null, notify);
+            RunBackups("Backup", name, null, notify, null, null, false);
         }
 
-        // One zip per selected game version
-        void RunBackups(string label, string name, Action onSuccess, bool notify)
+        // One zip per selected game version. Versions in "done" are skipped and new ones added to it, so that a
+        // retry doesn't repeat them. "quiet" logs a failure without showing it.
+        void RunBackups(string label, string name, Action onSuccess, bool notify,
+                        Action onFailure, HashSet<string> done, bool quiet)
         {
             string install = Settings.InstallPath, dir = Settings.BackupPath;
             List<string> found = Vault.FindFlavors(install);
@@ -866,11 +887,16 @@ namespace WowVault
                 string msg = Settings.Versions.Count == 0
                     ? "No game versions are selected. Pick them in Settings."
                     : "None of the selected game versions were found in " + install + ".";
-                if (form != null && form.Visible) form.OperationFinished(label, null, new Exception(msg));
-                else Notify(label + " failed: " + msg, true);
+                if (!quiet)
+                {
+                    if (form != null && form.Visible) form.OperationFinished(label, null, new Exception(msg));
+                    else Notify(label + " failed: " + msg, true);
+                }
                 Log.Write(label + " not started: " + msg);
+                if (onFailure != null) onFailure();
                 return;
             }
+            if (done != null) flavors.RemoveAll(done.Contains);
             RunOperation(label, op =>
             {
                 var made = new List<string>();
@@ -890,12 +916,13 @@ namespace WowVault
                     string path = Vault.Create(gameDir, f, dir, c, name, op.Progress, true, out skipped);
                     if (path == null) { notes.Add(Vault.FlavorName(f) + ": nothing to back up"); continue; }
                     made.Add(Path.GetFileName(path));
+                    if (done != null) done.Add(f);
                     if (skipped > 0) notes.Add(Vault.FlavorName(f) + ": " + skipped + " locked file(s) skipped");
                 }
-                if (made.Count == 0) throw new Exception("Nothing to back up. " + string.Join("; ", notes));
+                if (made.Count == 0 && (done == null || done.Count == 0)) throw new Exception("Nothing to back up. " + string.Join("; ", notes));
                 return (made.Count == 1 ? label + " created: " + made[0] : label + ": created " + made.Count + " backups")
                        + (notes.Count > 0 ? " (" + string.Join("; ", notes) + ")" : "");
-            }, onSuccess, notify);
+            }, onSuccess, notify, onFailure, quiet);
         }
 
         public void Restore(BackupInfo b)
@@ -911,7 +938,7 @@ namespace WowVault
                 Vault.Restore(b.Path, gameDir, op.Progress);
                 return "Restored the " + Vault.FlavorName(b.Flavor) + " backup from " + b.Date.ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture) + "." +
                        (safety != null ? " Your previous folders were saved as " + Path.GetFileName(safety) : "");
-            }, null, false);
+            }, null, false, null, false);
         }
 
         public class Op
@@ -920,7 +947,7 @@ namespace WowVault
             public ProgressFn Progress;
         }
 
-        void RunOperation(string label, Func<Op, string> work, Action onSuccess, bool notify)
+        void RunOperation(string label, Func<Op, string> work, Action onSuccess, bool notify, Action onFailure, bool quiet)
         {
             if (Busy) { Notify("Another backup or restore is still running.", true); return; }
             Busy = true;
@@ -955,8 +982,10 @@ namespace WowVault
                     CurrentStage = null;
                     Log.Write(error == null ? result : label + " FAILED: " + error.Message);
                     if (error == null && onSuccess != null) onSuccess();
-                    if (form != null) form.OperationFinished(label, result, error);
-                    if (notify) Notify(error == null ? result : label + " failed: " + error.Message, error != null);
+                    if (error != null && onFailure != null) onFailure();
+                    bool show = error == null || !quiet;
+                    if (form != null) form.OperationFinished(label, result, error, show);
+                    if (notify && show) Notify(error == null ? result : label + " failed: " + error.Message, error != null);
                 }));
             });
             th.IsBackground = true;
@@ -970,30 +999,63 @@ namespace WowVault
     {
         [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr h);
 
+        static readonly Color Navy = Color.FromArgb(0x0C, 0x18, 0x45);
+        static readonly Color Gold = Color.FromArgb(0xEC, 0x9A, 0x26);
+        static readonly Color White = Color.FromArgb(0xF6, 0xF2, 0xEA);
+
+        // The logo: a gold W with a white V on a rounded navy square. Small icons have their own drawing on a
+        // 16-unit grid; the same shapes are in ui/index.html.
         public static Bitmap Draw(int size)
         {
             var bmp = new Bitmap(size, size, PixelFormat.Format32bppArgb);
             using (var g = Graphics.FromImage(bmp))
             {
                 g.SmoothingMode = SmoothingMode.AntiAlias;
-                g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality; // keeps whole units on whole pixels
                 g.Clear(Color.Transparent);
-                float pen = Math.Max(1f, size / 16f);
-                var rect = new RectangleF(pen / 2, pen / 2, size - pen, size - pen);
-                using (GraphicsPath path = RoundRect(rect, size * 0.22f))
-                {
-                    using (var fill = new LinearGradientBrush(rect, Color.FromArgb(44, 78, 122), Color.FromArgb(18, 32, 56), 90f))
-                        g.FillPath(fill, path);
-                    using (var p = new Pen(Color.FromArgb(232, 179, 60), pen))
-                        g.DrawPath(p, path);
-                }
-                using (var f = new Font("Segoe UI", size * 0.6f, FontStyle.Bold, GraphicsUnit.Pixel))
-                using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
-                using (var b = new SolidBrush(Color.FromArgb(245, 196, 80)))
-                    g.DrawString("W", f, b, new RectangleF(0, size * 0.03f, size, size), sf);
+                if (size < 32) DrawSmall(g, size);
+                else DrawLarge(g, size);
             }
             return bmp;
         }
+
+        static void DrawSmall(Graphics g, int size)
+        {
+            g.ScaleTransform(size / 16f, size / 16f);
+            using (GraphicsPath back = RoundRect(new RectangleF(0, 0, 16, 16), 4))
+            using (var navy = new SolidBrush(Navy)) g.FillPath(navy, back);
+            using (var gold = new SolidBrush(Gold))
+            {
+                Fill(g, gold, 0.5f,4, 2.7f,4, 6.06f,12, 3.86f,12);
+                Fill(g, gold, 15.5f,4, 13.3f,4, 9.94f,12, 12.14f,12);
+                if (size >= 24) Fill(g, gold, 8,3.3f, 8.85f,4.7f, 8,6.1f, 7.15f,4.7f); // diamond
+            }
+            using (var white = new SolidBrush(White))
+                Fill(g, white, 4,4, 6.4f,4, 8,7.8f, 9.6f,4, 12,4, 8,13.5f);
+        }
+
+        static void DrawLarge(Graphics g, int size)
+        {
+            g.ScaleTransform(size / 680f, size / 680f);
+            g.TranslateTransform(-281, -183);
+            using (GraphicsPath back = RoundRect(new RectangleF(281, 183, 680, 680), 170))
+            using (var navy = new SolidBrush(Navy)) g.FillPath(navy, back);
+            using (var gold = new SolidBrush(Gold))
+                Fill(g, gold, 333,348, 428,348, 517.3f,560.8f, 621,314, 724.7f,560.8f, 814,348, 909,348,
+                              756,713, 706,713, 621,510.6f, 536,713, 486,713);
+            var v = Points(482,415, 566,415, 621,546, 676,415, 760,415, 621,746);
+            using (var gap = new Pen(Navy, 47.9f) { LineJoin = LineJoin.Miter }) g.DrawPolygon(gap, v);
+            using (var white = new SolidBrush(White)) g.FillPolygon(white, v);
+        }
+
+        static PointF[] Points(params float[] xy)
+        {
+            var p = new PointF[xy.Length / 2];
+            for (int i = 0; i < p.Length; i++) p[i] = new PointF(xy[2 * i], xy[2 * i + 1]);
+            return p;
+        }
+
+        static void Fill(Graphics g, Brush b, params float[] xy) { g.FillPolygon(b, Points(xy)); }
 
         static GraphicsPath RoundRect(RectangleF r, float radius)
         {

@@ -1,0 +1,15 @@
+# build output
+bin/
+dist/
+obj/
+WowVault.exe
+
+# WebView2 SDK DLLs - downloaded by build.ps1
+lib/
+
+# editor / OS clutter
+*.bak
+*.user
+.vs/
+Thumbs.db
+desktop.ini

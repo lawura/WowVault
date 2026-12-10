@@ -1,6 +1,6 @@
 # Third-party notices
 
-WoW Vault's release zip contains the following third-party component.
+WoW Vault includes the following third-party components.
 
 ## Microsoft Edge WebView2 SDK
 
@@ -39,3 +39,28 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 The WebView2 Runtime itself (the browser engine) is not included; it ships with Windows 11 and most
 Windows 10 installations.
+
+## "Info" icon
+
+The "i" next to *Help & About* in the app's sidebar, adapted from [icon-icons.com/icon/info/187942](https://icon-icons.com/icon/info/187942) (recoloured to match the other
+icons, unused parts removed). "Info" by **lunetrecet**, from the *Libre svg icons* set, MIT licence.
+
+```
+MIT License
+
+Copyright (c) lunetrecet
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and
+to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of
+the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF
+CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+IN THE SOFTWARE.
+```

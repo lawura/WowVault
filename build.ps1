@@ -57,7 +57,7 @@ $res = @()
 foreach ($f in Get-ChildItem ui -File) { $res += "/resource:ui\$($f.Name),ui/$($f.Name)" }
 
 & $csc /nologo /target:winexe /optimize+ /platform:x64 /win32icon:WowVault.ico /win32manifest:WowVault.manifest `
-  @refs @res /out:bin\WowVault.exe WowVault.cs WebWindow.cs Updater.cs
+  @refs @res /out:bin\WowVault.exe @(Get-ChildItem *.cs -File | ForEach-Object Name)
 if ($LASTEXITCODE -ne 0) { throw "Build failed" }
 foreach ($name in $libFiles.Keys) { Copy-Item "lib\$name" "bin\$name" -Force }
 Write-Host "Built bin\WowVault.exe $version"

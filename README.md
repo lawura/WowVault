@@ -1,8 +1,24 @@
+<div align="center" markdown="1">
+
+<img src="docs/logo.svg" width="96" alt="WoW Vault logo">
+
 # WoW Vault
 
-A small Windows tray app that backs up and restores your **World of Warcraft** settings and addons, so a game patch, a new game mode or a bad sync can't wipe your keybindings, UI layout and addon settings.
+## WoW UI and settings backup and restore
 
-![WoW Vault](docs/screenshot-backups.png)
+**Never lose your keybindings, UI layout or addon settings to a patch, a new game mode or a bad sync.**
+
+A free WoW backup tool: a small Windows tray app that backs up and restores your World of Warcraft UI, settings and addons.
+
+### [⬇ Download the latest version](https://github.com/lawura/WowVault/releases/latest)
+
+Free and open source · Windows 10 and 11 · everything stays on your PC
+
+<img src="docs/screenshot-backups.png" width="800" alt="The WoW Vault window showing a list of backups">
+
+</div>
+
+## What it does
 
 - **One-click backups.** Back up the `WTF` folder (settings, keybindings, macros, addon settings) and/or the `Interface` folder (your addons), as zip files.
 - **Every game version.** Retail, Classic, Classic Era, Beta, PTR… Every `_name_` folder in your WoW install is listed. Pick WTF and/or Interface per version.
@@ -12,15 +28,11 @@ A small Windows tray app that backs up and restores your **World of Warcraft** s
 - **Update notices.** Tells you when a new version is out (you download it yourself).
 - Lives in the tray and uses about 2 MB of memory while its window is closed.
 
-Free and open source under the [MIT licence](LICENSE). No accounts, no telemetry. It reads and writes only your WoW folders, your backup folder and its own settings and log.
-
-**Privacy and network use:** the only connection WoW Vault makes is the optional update check. Once a day it asks GitHub's public API (`api.github.com/repos/lawura/WowVault/releases/latest`) for the latest version number. That request sends nothing about you or your PC beyond what any web request carries (your IP address, and "WowVault/<version>" as the user agent). It never downloads or installs anything by itself. You can switch the check off under *Settings → Check for updates automatically*.
-
 ## Download and install
 
-1. Go to [**Releases**](../../releases) and download `WowVault-<version>.zip` from the latest release.
+1. Download `WowVault-<version>.zip` from the [**latest release**](https://github.com/lawura/WowVault/releases/latest).
 2. Unzip **everything** into a folder of your own, for example `%LOCALAPPDATA%\Programs\WowVault\`. `WowVault.exe` needs the three Microsoft WebView2 DLLs next to it.
-3. Double-click `WowVault.exe`. The window opens and a gold **W** appears in the tray.
+3. Double-click `WowVault.exe`. The window opens and the WoW Vault icon (a gold W with a white V) appears in the tray.
 4. Open **Settings** and check:
    - **World of Warcraft install folder**: the folder that holds `_retail_`, `_classic_` and so on (usually detected).
    - **What to back up**: switch on WTF and/or Interface for each game version you play.
@@ -66,6 +78,12 @@ Keybindings, macros and Edit Mode layouts are also stored on Blizzard's servers,
 
 Use `1` instead of `0` to turn syncing back on. With syncing off, your settings stay on that PC only.
 
+## Privacy
+
+No accounts, no telemetry. WoW Vault reads and writes only your WoW folders, your backup folder and its own settings and log.
+
+The only connection WoW Vault makes is the optional update check. Once a day it asks GitHub's public API (`api.github.com/repos/lawura/WowVault/releases/latest`) for the latest version number. That request sends nothing about you or your PC beyond what any web request carries (your IP address, and "WowVault/<version>" as the user agent). It never downloads or installs anything by itself. You can switch the check off under *Settings → Check for updates automatically*.
+
 ## Where it keeps things
 
 | What | Where |
@@ -79,7 +97,7 @@ Use `1` instead of `0` to turn syncing back on. With syncing off, your settings 
 
 ## Building from source
 
-No Visual Studio needed. Windows already includes the C# compiler that this uses.
+No Visual Studio needed: `build.ps1` uses the C# compiler that Windows already includes. If you prefer Visual Studio (2022 17.14 or newer), open `WowVault.slnx`; its output goes to `bin\Debug\net48\` or `bin\Release\net48\`. Release zips are made with `build.ps1`.
 
 ```powershell
 git clone https://github.com/lawura/WowVault.git
@@ -97,7 +115,9 @@ On the first build, `build.ps1` downloads Microsoft's WebView2 SDK (NuGet packag
 | `Updater.cs` | the daily "is there a newer release?" check |
 | `ui/` | the interface: `index.html`, `app.css`, `app.js` |
 | `WowVault.manifest` | Windows manifest: runs as a normal user (never asks for admin rights), DPI-aware |
-| `build.ps1` | build script |
+| `build.ps1` | build and release script |
+| `WowVault.slnx`, `WowVault.csproj` | Visual Studio solution and project |
+| [`docs/SPECIFICATION.md`](docs/SPECIFICATION.md) | what the app must do, how it is built and released, known limitations |
 
 ## Licence
 

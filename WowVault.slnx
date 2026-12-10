@@ -1,0 +1,14 @@
+<Solution>
+  <Configurations>
+    <Platform Name="Any CPU" />
+  </Configurations>
+  <Folder Name="/Repository/">
+    <File Path=".gitignore" />
+    <File Path="build.ps1" />
+    <File Path="docs/SPECIFICATION.md" />
+    <File Path="LICENSE" />
+    <File Path="README.md" />
+    <File Path="THIRD-PARTY-NOTICES.md" />
+  </Folder>
+  <Project Path="WowVault.csproj" />
+</Solution>
